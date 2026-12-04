@@ -84,7 +84,7 @@ export const config = Object.freeze({
   corsOrigins: buildCorsOrigins(),
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || "",
   geminiModels: buildGeminiModels(),
-  geminiTimeoutMs: parsePositiveInt(process.env.GEMINI_TIMEOUT_MS, 8000, 1500, 20000),
-  geminiTotalBudgetMs: parsePositiveInt(process.env.GEMINI_TOTAL_BUDGET_MS, 18000, 4000, 35000),
-  geminiCooldownMs: parsePositiveInt(process.env.GEMINI_COOLDOWN_MS, 60000, 5000, 600000),
+  geminiTimeoutMs: parsePositiveInt(process.env.GEMINI_TIMEOUT_MS, 3500, 1500, 20000),
+  geminiTotalBudgetMs: parsePositiveInt(process.env.GEMINI_TOTAL_BUDGET_MS, 8500, 3000, 35000),
+  geminiCooldownMs: parsePositiveInt(process.env.GEMINI_COOLDOWN_MS, 120000, 5000, 600000),
 });

@@ -927,6 +927,23 @@ export async function handleMessage(userId, message) {
     }
   }
 
+  // 2.5 Fast path for clear, complete rule-parseable booking messages (no question marks / ambiguity).
+  if (!conversation.awaitingConfirmation && !/[?？]/u.test(text)) {
+    const quickUpdates = parseUpdates(text);
+    if (
+      quickUpdates.date?.value
+      && quickUpdates.time?.value
+      && quickUpdates.guestCount
+      && quickUpdates.phone
+      && !quickUpdates.date?.invalid
+      && !quickUpdates.time?.invalid
+      && !quickUpdates.time?.ambiguous
+    ) {
+      const nextDraft = applyUpdates(draft, quickUpdates);
+      return withMeta(askForDetails(userId, nextDraft, quickUpdates, text), "fast-path");
+    }
+  }
+
   // 3. Gemini multi-model semantic parsing (with automatic fallback & cooldown).
   if (isGeminiEnabled()) {
     const activeHold = findActiveHoldForUser(userId);
