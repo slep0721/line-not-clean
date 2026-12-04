@@ -1,12 +1,29 @@
 import { config } from "./config.mjs";
 import {
+  cancelByCode,
   clearConversation,
+  confirmWaitlistHold,
   createReservation,
+  declineWaitlistHold,
+  DINING_DURATION_MINUTES,
+  findActiveHoldForUser,
+  findOverlappingForPhone,
+  formatPhoneDisplay,
   getConversation,
+  getCurrentClock,
   getTablePlans,
+  isWithinReservationHours,
+  joinWaitlist,
+  lookupByIdentifier,
+  normalizePhoneValue,
+  processDueEvents,
+  requiredTableCapacity,
   saveConversation,
+  setSimulatedClock,
+  tableName,
 } from "./database.mjs";
 import { analyzeReservationMessage, isGeminiEnabled } from "./gemini.mjs";
+import { dispatchNotifications } from "./notifications.mjs";
 
 const numberWords = new Map([
   ["零", 0], ["〇", 0], ["一", 1], ["二", 2], ["兩", 2], ["两", 2], ["三", 3], ["四", 4],
@@ -15,31 +32,27 @@ const numberWords = new Map([
 
 const restaurantInfo = [
   "本店全年無休，營業時間分為中午時段 11:30–14:30、晚上時段 17:00–20:00。",
-  "為保留 2 小時用餐時間，最晚入座時間為中午 12:30、晚上 18:00。",
+  `每組用餐時間為 ${DINING_DURATION_MINUTES} 分鐘，最晚入座時間為中午 13:00、晚上 18:30。`,
   "店內有 6 張 4 人桌及 6 張 2 人桌，最多可接待 36 人。",
 ].join("\n");
 
-function localDateParts(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: config.timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  return Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-}
+const STATUS_LABELS = {
+  reserved: "待入座",
+  seated: "用餐中",
+  completed: "已離席",
+  cancelled: "已取消",
+  waiting: "候補排隊中",
+  offered: "空位保留中（等待確認）",
+  confirmed: "已遞補成立訂位",
+  expired: "保留逾時取消",
+};
 
 function todayDate() {
-  const parts = localDateParts();
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  return getCurrentClock().date;
 }
 
 function todayTime() {
-  const parts = localDateParts();
-  return `${parts.hour}:${parts.minute}`;
+  return getCurrentClock().time;
 }
 
 function shiftDate(date, days) {
@@ -74,6 +87,11 @@ function dateWithoutYear(month, day, current) {
   const thisYear = validDate(currentYear, month, day);
   if (!thisYear || thisYear >= current) return thisYear;
   return validDate(currentYear + 1, month, day);
+}
+
+function shortDate(date) {
+  const [, month, day] = date.split("-");
+  return `${Number(month)}/${Number(day)}`;
 }
 
 function parseNumber(value) {
@@ -134,6 +152,7 @@ function parseClock(text) {
     if (isEvening && hour < 12) hour += 12;
     if (isNoon && hour < 11) hour += 12;
     if (isMorning && hour === 12) hour = 0;
+    // Allow unambiguous restaurant hours (11:30–14:30, 17:00–20:00) even in 24h style without period word.
     if (!period && hour >= 1 && hour <= 10) return { ambiguous: true };
     return { value: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
   }
@@ -143,20 +162,13 @@ function parseClock(text) {
   if (!time) return null;
 
   let hour = parseNumber(time[1]);
-  let minute = time[2] === "半" ? 30 : (time[2] ? parseNumber(time[2]) : 0);
+  const minute = time[2] === "半" ? 30 : (time[2] ? parseNumber(time[2]) : 0);
   if (hour === null || minute === null || hour > 23 || minute > 59) return { invalid: true };
   if (isEvening && hour < 12) hour += 12;
   if (isNoon && hour < 11) hour += 12;
   if (isMorning && hour === 12) hour = 0;
   if (!period && hour >= 1 && hour <= 10) return { ambiguous: true };
   return { value: `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}` };
-}
-
-function normalizePhone(value) {
-  let digits = String(value ?? "").replace(/\D/gu, "");
-  if (digits.startsWith("886")) digits = `0${digits.slice(3)}`;
-  if (/^09\d{8}$/u.test(digits) || /^0[2-8]\d{7,9}$/u.test(digits)) return digits;
-  return "";
 }
 
 function parsePhone(text) {
@@ -171,15 +183,31 @@ function parsePhone(text) {
   ];
   for (const pattern of patterns) candidates.push(...(text.match(pattern) ?? []));
   for (const candidate of candidates) {
-    const phone = normalizePhone(candidate);
+    const phone = normalizePhoneValue(candidate);
     if (phone) return phone;
   }
   return null;
 }
 
 function parsePartySize(text) {
+  const combo = /(\d{1,2}|[零〇一二兩两三四五六七八九十]{1,2})\s*大\s*(\d{1,2}|[零〇一二兩两三四五六七八九十]{1,2})\s*小/u.exec(text);
+  if (combo) {
+    const adults = parseNumber(combo[1]);
+    const kids = parseNumber(combo[2]);
+    if (adults !== null && kids !== null) return adults + kids;
+  }
   const match = /(?:共|總共|總計|人數)?\s*(\d{1,2}|[零〇一二兩两三四五六七八九十]{1,3})\s*(?:位|人|名|個人)/u.exec(text);
   return match ? parseNumber(match[1]) : null;
+}
+
+function parseGuestName(text) {
+  const labeled = /(?:姓名|訂位人|大名|貴姓)\s*[:：]?\s*([^\s,，。；;!！]{1,16})/u.exec(text);
+  if (labeled) return labeled[1];
+  const intro = /(?:我是|我叫)\s*([^\s,，。；;!！]{1,16})/u.exec(text);
+  if (intro) return intro[1];
+  const testPattern = /(?:^|[\s,，。])(測試\d{1,2}|P0?\d{1,2})(?=[\s,，。]|$)/iu.exec(text);
+  if (testPattern) return testPattern[1];
+  return "";
 }
 
 function parseUpdates(text) {
@@ -187,6 +215,7 @@ function parseUpdates(text) {
     date: parseDate(text),
     time: parseClock(text),
     guestCount: parsePartySize(text),
+    guestName: parseGuestName(text),
     phone: parsePhone(text),
   };
 }
@@ -199,15 +228,9 @@ function hasAnyUpdate(updates) {
     || updates.time?.invalid
     || updates.time?.ambiguous
     || (updates.guestCount !== null && updates.guestCount !== undefined)
+    || updates.guestName
     || updates.phone,
   );
-}
-
-function isWithinReservationHours(time) {
-  const [hour, minute] = time.split(":").map(Number);
-  const totalMinutes = hour * 60 + minute;
-  return (totalMinutes >= 11 * 60 + 30 && totalMinutes <= 12 * 60 + 30)
-    || (totalMinutes >= 17 * 60 && totalMinutes <= 18 * 60);
 }
 
 function dateLabel(value) {
@@ -225,14 +248,44 @@ function planLabel(plan) {
   return `${parts.join(" + ")}（共 ${plan.capacity} 個座位）`;
 }
 
-function reservationSummary(draft, plan) {
+function reservationSummary(item) {
+  return [
+    `編號：${item.code}`,
+    `姓名：${item.guestName}`,
+    `日期：${dateLabel(item.date)}`,
+    `時間：${item.time}–${item.endTime}`,
+    `人數：${item.guestCount} 位`,
+    `電話：${formatPhoneDisplay(item.phone)}`,
+    item.tables?.length ? `桌位：${item.tables.map(tableName).join("、")}` : "",
+    item.status ? `狀態：${STATUS_LABELS[item.status] ?? item.status}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+function waitlistSummary(item, position = null) {
+  const statusLine = item.status === "waiting" && position
+    ? `候補排隊中（目前第 ${position} 位）`
+    : item.status === "offered"
+      ? `空位保留中（${tableName(item.holdTableId)}，請於 ${item.holdExpiresTime} 前確認）`
+      : (STATUS_LABELS[item.status] ?? item.status);
+
+  return [
+    `候補編號：${item.code}`,
+    `姓名：${item.guestName}`,
+    `日期：${item.date}`,
+    `時間：${item.time}（${item.tableCapacity} 人桌，${item.guestCount} 位）`,
+    `電話：${formatPhoneDisplay(item.phone)}`,
+    `狀態：${statusLine}`,
+  ].join("\n");
+}
+
+function draftSummary(draft) {
   return [
     `日期：${dateLabel(draft.date)}`,
     `時間：${draft.time}`,
     `人數：${draft.guestCount} 位`,
-    `電話：${draft.phone}`,
-    plan ? `座位：${planLabel(plan)}` : "",
-  ].filter(Boolean).join("\n");
+    `姓名：${draft.guestName || "顧客"}`,
+    `電話：${formatPhoneDisplay(draft.phone)}`,
+  ].join("\n");
 }
 
 function appendHistory(draft, userText, assistantText) {
@@ -252,38 +305,47 @@ function saveDraft(userId, draft, userText, response, awaitingConfirmation = fal
   return { text: response, reservation: null };
 }
 
-function finishReservation(userId, draft, plan, userText) {
-  const reservation = createReservation(draft, plan);
+function finishReservation(userId, draft, plan, userText, specificTableId = null) {
+  const reservation = createReservation(
+    { ...draft, lineUserId: userId },
+    plan,
+    { specificTableId },
+  );
   if (!reservation) {
     const response = "不好意思，這個時段的座位剛被訂走了。請提供其他營業時間內的日期與時間。";
-    return saveDraft(userId, { ...draft, planOptions: [] }, userText, response);
+    return saveDraft(
+      userId,
+      { ...draft, planOptions: [], pendingKind: "" },
+      userText,
+      response,
+      false,
+    );
   }
 
   clearConversation(userId);
   return {
-    text: `訂位完成，訂位編號 #${reservation.id}\n${reservationSummary(draft, plan)}\n\n每桌用餐時間為 2 小時，期待您的光臨！`,
+    text: `訂位完成！\n${reservationSummary(reservation)}\n\n每桌用餐時間為 ${DINING_DURATION_MINUTES} 分鐘，系統將於用餐前 60 分鐘發送提醒，期待您的光臨！`,
     reservation,
   };
 }
 
 function helpText() {
+  const clock = getCurrentClock();
+  const timeInfo = clock.isSimulated ? `目前模擬時間：${clock.label}` : `目前系統時間：${clock.label}`;
   return [
-    "您好，這裡是餐廳訂位助理。請告訴我訂位日期、時間、人數和聯絡電話；缺少的資料我會逐項詢問。",
-    "範例：明天晚上 6 點，5 位，電話 0912345678。",
-    "大於 4 位會先提供可用的拆桌方案，您選擇後才完成訂位。輸入「取消」可放棄目前訂位。",
-    restaurantInfo,
+    "您好，這裡是餐廳訂位助理！支援訂位、候補排隊、編號／電話查詢與模擬時間測試。",
+    "• 訂位範例：測試01，電話 0900-000-001，訂 12/24 18:00，2 位",
+    "• 查詢訂位／候補：輸入「查詢 R0001」、「查詢 W0001」或「查詢 0900-000-001」",
+    "• 取消訂位／候補：輸入「取消 R0001」或「取消 W0001」",
+    "• 模擬時間（測試提醒與保留逾時）：輸入「設定時間 2026-12-24 11:00」或「恢復真實時間」",
+    `${restaurantInfo}\n${timeInfo}`,
   ].join("\n\n");
 }
 
 function confirmationPrompt(draft, plans) {
-  const summary = reservationSummary(draft);
-  if (draft.guestCount <= 4) {
-    return `${summary}\n\n回覆「確認」完成訂位；如需修改，直接傳送正確資料。`;
-  }
-
   const options = plans.map((plan, index) => `${String.fromCharCode(65 + index)}：${planLabel(plan)}`);
   return [
-    `${summary}\n\n${draft.guestCount} 位需分桌安排，請選擇方案：`,
+    `${draftSummary(draft)}\n\n${draft.guestCount} 位需分桌安排，請選擇方案：`,
     ...options,
     plans.length > 1 ? "請回覆 A 或 B 完成訂位，或輸入「取消」。" : "請回覆 A 完成訂位，或輸入「取消」。",
   ].join("\n");
@@ -300,11 +362,11 @@ function findPlanChoice(text, plans) {
 }
 
 function confirmWords(text) {
-  return /^(確認|好|可以|是|正確|沒錯|ok|yes)$/iu.test(text.trim());
+  return /^(確認|好|可以|是|正確|沒錯|ok|yes|要|候補|登記候補|我要候補)$/iu.test(text.trim());
 }
 
-function cancelWords(text) {
-  return /^(取消|不要|放棄|no|cancel)$/iu.test(text.trim());
+function declineWords(text) {
+  return /^(取消|不要|放棄|算了|不用|no|cancel|decline)$/iu.test(text.trim());
 }
 
 function emptyDraft(previous = {}) {
@@ -312,17 +374,26 @@ function emptyDraft(previous = {}) {
     date: previous.date ?? "",
     time: previous.time ?? "",
     guestCount: previous.guestCount ?? null,
+    guestName: previous.guestName ?? "",
     phone: previous.phone ?? "",
     planOptions: Array.isArray(previous.planOptions) ? previous.planOptions : [],
+    pendingKind: previous.pendingKind ?? "", // "", "duplicate", "waitlist", "plan"
+    duplicateConfirmed: Boolean(previous.duplicateConfirmed),
     recentMessages: Array.isArray(previous.recentMessages) ? previous.recentMessages : [],
   };
 }
 
 function applyUpdates(draft, updates) {
-  const next = { ...draft, planOptions: [] };
+  const next = {
+    ...draft,
+    planOptions: [],
+    pendingKind: "",
+    duplicateConfirmed: false,
+  };
   if (updates.date?.value) next.date = updates.date.value;
   if (updates.time?.value) next.time = updates.time.value;
   if (updates.guestCount !== null && updates.guestCount !== undefined) next.guestCount = updates.guestCount;
+  if (updates.guestName) next.guestName = updates.guestName;
   if (updates.phone) next.phone = updates.phone;
   return next;
 }
@@ -336,8 +407,194 @@ function recordedSummaryLine(draft) {
   if (draft.date) items.push(`日期 ${draft.date}`);
   if (draft.time) items.push(`時間 ${draft.time}`);
   if (draft.guestCount) items.push(`${draft.guestCount} 位`);
-  if (draft.phone) items.push(`電話 ${draft.phone}`);
+  if (draft.guestName) items.push(`姓名 ${draft.guestName}`);
+  if (draft.phone) items.push(`電話 ${formatPhoneDisplay(draft.phone)}`);
   return items.length > 0 ? `目前已記錄：${items.join("、")}。` : "";
+}
+
+function formatLookupReply(rawTarget) {
+  const res = lookupByIdentifier(rawTarget);
+  if (res.type === "code_reservation") {
+    if (!res.reservation) {
+      return `查無編號 ${res.code} 的訂位資料，請確認編號是否正確。`;
+    }
+    return `查詢結果：\n${reservationSummary(res.reservation)}`;
+  }
+
+  if (res.type === "code_waitlist") {
+    if (!res.waitlist) {
+      return `查無候補編號 ${res.code} 的資料，請確認編號是否正確。`;
+    }
+    return `候補查詢結果：\n${waitlistSummary(res.waitlist, res.position)}`;
+  }
+
+  if (res.type === "phone") {
+    const parts = [];
+    if (res.reservations.length > 0) {
+      parts.push("【訂位資料】");
+      for (const item of res.reservations) {
+        parts.push(`• ${item.code}｜${item.date} ${item.time}｜${item.guestCount} 位｜${item.tables.map(tableName).join("、")}｜${STATUS_LABELS[item.status] ?? item.status}`);
+      }
+    }
+    if (res.waitlists.length > 0) {
+      parts.push("【候補資料】");
+      for (const item of res.waitlists) {
+        const pos = item.status === "waiting" && item.position ? `第 ${item.position} 位` : (STATUS_LABELS[item.status] ?? item.status);
+        parts.push(`• ${item.code}｜${item.date} ${item.time}｜${item.tableCapacity} 人桌（${item.guestCount} 位）｜${pos}`);
+      }
+    }
+    if (parts.length === 0) {
+      return `查無電話 ${formatPhoneDisplay(res.phone)} 的訂位或候補資料。`;
+    }
+    return `電話 ${formatPhoneDisplay(res.phone)} 的查詢結果：\n${parts.join("\n")}`;
+  }
+
+  return `查無「${rawTarget}」的訂位或候補資料，請輸入正確編號（如 R0001、W0001）或電話號碼。`;
+}
+
+async function handleCancelCode(code) {
+  const outcome = cancelByCode(code);
+  if (outcome.error === "INVALID_CODE") {
+    return { text: "請提供正確的訂位或候補編號，例如「取消 R0001」或「取消 W0001」。", reservation: null };
+  }
+  if (outcome.error === "NOT_FOUND") {
+    return { text: `查無編號 ${outcome.code} 的訂位或候補資料，請確認後再試。`, reservation: null };
+  }
+  if (outcome.error === "ALREADY_FINAL") {
+    return { text: `${outcome.waitlist.code} 目前狀態為「${STATUS_LABELS[outcome.waitlist.status] ?? outcome.waitlist.status}」，無法重複取消。`, reservation: null };
+  }
+  if (outcome.error) {
+    return { text: `取消失敗：${outcome.error}`, reservation: null };
+  }
+
+  const delivered = await dispatchNotifications(outcome.notifications ?? []);
+  if (outcome.reservation) {
+    const lines = [`已取消訂位 ${outcome.reservation.code}（${outcome.reservation.date} ${outcome.reservation.time}，${outcome.reservation.guestName}），並已同步取消用餐提醒。`];
+    if (outcome.offered) {
+      lines.push(`已通知候補第 1 位 ${outcome.offered.guestName}（${outcome.offered.code}）保留 ${outcome.offered.tableCapacity} 人桌，請於 10 分鐘內（${outcome.offered.holdExpiresTime} 前）確認。`);
+    }
+    return {
+      text: lines.join("\n"),
+      reservation: outcome.reservation,
+      notifications: delivered,
+    };
+  }
+
+  const lines = [`已取消候補 ${outcome.waitlist.code}（${outcome.waitlist.date} ${outcome.waitlist.time}）。`];
+  if (outcome.offered) {
+    lines.push(`已將保留桌位轉通知下一位候補 ${outcome.offered.guestName}（${outcome.offered.code}）。`);
+  }
+  return { text: lines.join("\n"), reservation: null, notifications: delivered };
+}
+
+async function handleConfirmHold(code) {
+  const outcome = confirmWaitlistHold(code);
+  if (outcome.error === "NOT_FOUND") {
+    return { text: `查無候補編號 ${code}。`, reservation: null };
+  }
+  if (outcome.error === "EXPIRED") {
+    const delivered = await dispatchNotifications(outcome.notifications ?? []);
+    return {
+      text: `很抱歉，${outcome.waitlist.code} 的 10 分鐘保留時限已逾時，保留已自動取消。`,
+      reservation: null,
+      notifications: delivered,
+    };
+  }
+  if (outcome.error === "NOT_OFFERED") {
+    return {
+      text: `候補 ${outcome.waitlist.code} 目前狀態為「${STATUS_LABELS[outcome.waitlist.status] ?? outcome.waitlist.status}」，不需要確認保留。`,
+      reservation: null,
+    };
+  }
+  if (outcome.error) {
+    return { text: "不好意思，保留的桌位目前無法完成確認，請重新預約。", reservation: null };
+  }
+
+  const delivered = await dispatchNotifications(outcome.notifications ?? []);
+  return {
+    text: `候補保留已確認，訂位成立！\n${reservationSummary(outcome.reservation)}\n\n系統已加入用餐前 60 分鐘提醒，期待您的光臨！`,
+    reservation: outcome.reservation,
+    notifications: delivered,
+  };
+}
+
+async function handleDeclineHold(code) {
+  const outcome = declineWaitlistHold(code, "declined");
+  if (outcome.error) {
+    return { text: `無法放棄 ${code}：目前不在保留等待確認狀態。`, reservation: null };
+  }
+  const delivered = await dispatchNotifications(outcome.notifications ?? []);
+  const lines = [`已放棄候補保留 ${outcome.waitlist.code}。`];
+  if (outcome.offered) {
+    lines.push(`系統已通知下一位候補 ${outcome.offered.guestName}（${outcome.offered.code}）保留桌位。`);
+  } else {
+    lines.push("目前候補佇列已空，桌位已釋出開放一般訂位。");
+  }
+  return { text: lines.join("\n"), reservation: null, notifications: delivered };
+}
+
+async function handleSetSimulatedTime(rawSpec) {
+  const trimmed = String(rawSpec ?? "").trim();
+  if (/^(reset|恢復|還原|真實時間|清除)$/iu.test(trimmed)) {
+    const clock = setSimulatedClock("", "");
+    const due = processDueEvents();
+    const delivered = await dispatchNotifications(due.notifications);
+    return {
+      text: `已恢復為真實系統時間：${clock.label}。${delivered.length ? `\n已觸發 ${delivered.length} 筆通知。` : ""}`,
+      reservation: null,
+      notifications: delivered,
+      clockChanged: true,
+    };
+  }
+
+  let targetDate = "";
+  let targetTime = "";
+
+  const fullMatch = /(20\d{2})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2})[:：](\d{2})/u.exec(trimmed);
+  if (fullMatch) {
+    targetDate = validDate(Number(fullMatch[1]), Number(fullMatch[2]), Number(fullMatch[3])) ?? "";
+    targetTime = validClockTime(`${fullMatch[4]}:${fullMatch[5]}`) ?? "";
+  } else {
+    const mdMatch = /(\d{1,2})[/-](\d{1,2})\s+(\d{1,2})[:：](\d{2})/u.exec(trimmed);
+    if (mdMatch) {
+      const year = Number(todayDate().slice(0, 4));
+      targetDate = validDate(year, Number(mdMatch[1]), Number(mdMatch[2])) ?? "";
+      targetTime = validClockTime(`${mdMatch[3]}:${mdMatch[4]}`) ?? "";
+    } else {
+      const tMatch = /^(\d{1,2})[:：](\d{2})$/u.exec(trimmed);
+      if (tMatch) {
+        targetDate = todayDate();
+        targetTime = validClockTime(`${tMatch[1]}:${tMatch[2]}`) ?? "";
+      }
+    }
+  }
+
+  if (!targetDate || !targetTime) {
+    return {
+      text: "時間格式不正確，請輸入例如「設定時間 2026-12-24 11:00」或「恢復真實時間」。",
+      reservation: null,
+    };
+  }
+
+  const clock = setSimulatedClock(targetDate, targetTime);
+  const due = processDueEvents();
+  const delivered = await dispatchNotifications(due.notifications);
+  const lines = [`已設定模擬時間為：${clock.label}`];
+  if (delivered.length === 0) {
+    lines.push("目前沒有到期的用餐提醒或保留逾時事件。");
+  } else {
+    lines.push(`本次觸發 ${delivered.length} 筆通知：`);
+    for (const item of delivered) {
+      lines.push(`• [${item.targetCode}] ${item.message}`);
+    }
+  }
+
+  return {
+    text: lines.join("\n"),
+    reservation: null,
+    notifications: delivered,
+    clockChanged: true,
+  };
 }
 
 function askForDetails(userId, draft, updates, userText, prefixNote = "") {
@@ -346,7 +603,7 @@ function askForDetails(userId, draft, updates, userText, prefixNote = "") {
       userId,
       draft,
       userText,
-      prependNote(prefixNote, "日期格式或日期不存在，請重新提供，例如 2026/12/24。時間若已確定也可一起告訴我。"),
+      prependNote(prefixNote, "日期格式或日期不存在，請重新提供，例如 2026/12/24。"),
     );
   }
   if (updates.time?.invalid) {
@@ -370,30 +627,36 @@ function askForDetails(userId, draft, updates, userText, prefixNote = "") {
       userId,
       draft,
       userText,
-      prependNote(prefixNote, "聯絡電話格式似乎不完整，請提供台灣手機或市話號碼，例如 0912345678 或 02-12345678。"),
+      prependNote(prefixNote, "聯絡電話格式似乎不完整，請提供台灣手機或市話號碼，例如 0900-000-001。"),
     );
   }
 
   const progress = recordedSummaryLine(draft);
   const withProgress = (prompt) => prependNote(prefixNote, progress ? `${progress}\n${prompt}` : prompt);
 
-  if (!draft.date) return saveDraft(userId, draft, userText, withProgress("請問想預約哪一天？可回覆「明天」、「這週六」或「12 月 24 日」。"));
+  if (!draft.date) {
+    return saveDraft(userId, draft, userText, withProgress("請問想預約哪一天？可回覆「明天」或「12 月 24 日」。"));
+  }
   if (draft.date < todayDate()) {
     return saveDraft(userId, { ...draft, date: "" }, userText, prependNote(prefixNote, "請提供今天或之後的日期。"));
   }
-  if (!draft.time) return saveDraft(userId, draft, userText, withProgress("請問想預約幾點？可輸入中午 11:30–12:30 或晚上 17:00–18:00。"));
-  if (draft.date === todayDate() && draft.time <= todayTime()) {
-    return saveDraft(userId, { ...draft, time: "" }, userText, prependNote(prefixNote, "這個時間已經過了，請提供今天稍晚或其他日期的時間。"));
+  if (!draft.time) {
+    return saveDraft(userId, draft, userText, withProgress("請問想預約幾點？中午可訂 11:30–13:00，晚上可訂 17:00–18:30。"));
   }
   if (!isWithinReservationHours(draft.time)) {
     return saveDraft(
       userId,
       { ...draft, time: "" },
       userText,
-      prependNote(prefixNote, `您提供的時間不在可訂位時段內。\n${restaurantInfo}\n\n請重新提供日期與時間。`),
+      prependNote(prefixNote, `您提供的時間（${draft.time}）不在可訂位時段內。\n${restaurantInfo}\n\n請重新提供營業時段內的時間。`),
     );
   }
-  if (!draft.guestCount) return saveDraft(userId, draft, userText, withProgress("請問一共有幾位用餐？"));
+  if (draft.date === todayDate() && draft.time <= todayTime()) {
+    return saveDraft(userId, { ...draft, time: "" }, userText, prependNote(prefixNote, "這個時間已經過了，請提供稍晚或其他日期的時間。"));
+  }
+  if (!draft.guestCount) {
+    return saveDraft(userId, draft, userText, withProgress("請問一共有幾位用餐？"));
+  }
   if (draft.guestCount > 36) {
     return saveDraft(
       userId,
@@ -402,15 +665,165 @@ function askForDetails(userId, draft, updates, userText, prefixNote = "") {
       prependNote(prefixNote, `本店最多可安排 36 位，${restaurantInfo}\n\n請重新提供人數。`),
     );
   }
-  if (!draft.phone) return saveDraft(userId, draft, userText, withProgress("請提供聯絡電話，例如 0912345678 或 02-12345678。"));
-
-  const plans = getTablePlans(draft.date, draft.time, draft.guestCount);
-  if (plans.length === 0) {
-    return saveDraft(userId, draft, userText, prependNote(prefixNote, `抱歉，這個時段沒有合適的座位，請換一個時間。\n${restaurantInfo}`));
+  if (!draft.phone) {
+    return saveDraft(userId, draft, userText, withProgress("請提供聯絡電話，例如 0900-000-001。"));
   }
 
+  // Feature ④: Duplicate / overlap check using the phone Hash Table (no table held yet).
+  if (!draft.duplicateConfirmed) {
+    const overlap = findOverlappingForPhone(draft.phone, draft.date, draft.time);
+    if (overlap.reservation) {
+      const r = overlap.reservation;
+      const prompt = [
+        `這支電話（${formatPhoneDisplay(draft.phone)}）在 ${shortDate(draft.date)} 已有 ${r.time} 的訂位（${r.code}，${r.guestCount} 人），和這次 ${draft.time} 的時間重疊，請問是重複訂位嗎？`,
+        "要再訂一筆請回覆「確認」；不需要請回覆「取消」。",
+      ].join("\n");
+      return saveDraft(userId, { ...draft, pendingKind: "duplicate" }, userText, prependNote(prefixNote, prompt), true);
+    }
+    if (overlap.waitlist) {
+      const w = overlap.waitlist;
+      const prompt = [
+        `這支電話（${formatPhoneDisplay(draft.phone)}）在 ${shortDate(draft.date)} 已有 ${w.time} 的候補（${w.code}，${w.guestCount} 人），和這次 ${draft.time} 的時間重疊，請問是重複訂位嗎？`,
+        "要繼續請回覆「確認」；不需要請回覆「取消」。",
+      ].join("\n");
+      return saveDraft(userId, { ...draft, pendingKind: "duplicate" }, userText, prependNote(prefixNote, prompt), true);
+    }
+  }
+
+  // Check table inventory.
+  const plans = getTablePlans(draft.date, draft.time, draft.guestCount);
+  if (plans.length === 0) {
+    const cap = requiredTableCapacity(draft.guestCount);
+    if (cap) {
+      const prompt = [
+        `不好意思，${shortDate(draft.date)} ${draft.time} 的 ${cap} 人桌目前已客滿，請問要不要登記候補？`,
+        "要登記候補請回覆「確認」或「候補」；不需要請回覆「取消」。",
+      ].join("\n");
+      return saveDraft(userId, { ...draft, pendingKind: "waitlist" }, userText, prependNote(prefixNote, prompt), true);
+    }
+    return saveDraft(
+      userId,
+      draft,
+      userText,
+      prependNote(prefixNote, `抱歉，這個時段沒有合適的拆桌座位，請換一個時間。\n${restaurantInfo}`),
+    );
+  }
+
+  // For <= 4 guests with a direct single table available, confirm & create reservation right away.
+  if (draft.guestCount <= 4) {
+    return finishReservation(userId, draft, plans[0], userText);
+  }
+
+  // For 5+ guests requiring split tables, present A/B options.
   const response = prependNote(prefixNote, confirmationPrompt(draft, plans));
-  return saveDraft(userId, { ...draft, planOptions: plans }, userText, response, true);
+  return saveDraft(userId, { ...draft, planOptions: plans, pendingKind: "plan" }, userText, response, true);
+}
+
+function handleConfirmedWaitlistJoin(userId, draft) {
+  const joined = joinWaitlist({
+    date: draft.date,
+    time: draft.time,
+    guestCount: draft.guestCount,
+    guestName: draft.guestName,
+    phone: draft.phone,
+    lineUserId: userId,
+  });
+  clearConversation(userId);
+  if (!joined) {
+    return { text: "抱歉，目前僅提供 2 人桌與 4 人桌候補排隊。", reservation: null };
+  }
+  const { item, position } = joined;
+  return {
+    text: [
+      "已為您登記候補！",
+      `候補編號：${item.code}`,
+      `姓名：${item.guestName}`,
+      `日期時間：${item.date} ${item.time}（${item.tableCapacity} 人桌，${item.guestCount} 位）`,
+      `您目前是第 ${position} 位候補。若有空位釋出，系統會立即通知您！`,
+    ].join("\n"),
+    reservation: null,
+  };
+}
+
+function parseFastCommand(text) {
+  const trimmed = text.trim();
+
+  const timeMatch = /^(?:設定模擬時間|設定時間|模擬時間|\/time)\s+(.+)$/iu.exec(trimmed);
+  if (timeMatch) return { kind: "set_time", value: timeMatch[1].trim() };
+  if (/^(?:恢復真實時間|重設時間|清除模擬時間)$/iu.test(trimmed)) return { kind: "set_time", value: "reset" };
+
+  const lookupMatch = /^(?:查詢|查|query|lookup)\s*[:：]?\s*(.+)$/iu.exec(trimmed);
+  if (lookupMatch) return { kind: "lookup", target: lookupMatch[1].trim() };
+  if (/^(?:[RW]\d{1,5}|#\d{1,5})$/iu.test(trimmed)) return { kind: "lookup", target: trimmed };
+
+  const cancelCodeMatch = /^(?:取消|退訂|刪除)\s*[:：]?\s*([RW]\d{1,5}|#\d{1,5})$/iu.exec(trimmed);
+  if (cancelCodeMatch) return { kind: "cancel_code", code: cancelCodeMatch[1].trim() };
+
+  const confirmCodeMatch = /^(?:確認|confirm)\s*[:：]?\s*(W\d{1,5})$/iu.exec(trimmed);
+  if (confirmCodeMatch) return { kind: "confirm_hold", code: confirmCodeMatch[1].trim() };
+
+  const declineCodeMatch = /^(?:放棄|拒絕|decline)\s*[:：]?\s*(W\d{1,5})$/iu.exec(trimmed);
+  if (declineCodeMatch) return { kind: "decline_hold", code: declineCodeMatch[1].trim() };
+
+  return null;
+}
+
+function handlePendingDecision(userId, conversation, draft, decision, text) {
+  if (decision === "confirm") {
+    if (draft.pendingKind === "duplicate") {
+      return askForDetails(
+        userId,
+        { ...draft, pendingKind: "", duplicateConfirmed: true },
+        {},
+        text,
+      );
+    }
+    if (draft.pendingKind === "waitlist") {
+      return handleConfirmedWaitlistJoin(userId, draft);
+    }
+    if (draft.guestCount <= 4 && draft.planOptions?.length > 0) {
+      return finishReservation(userId, draft, draft.planOptions[0], text);
+    }
+    if (draft.planOptions?.length === 1) {
+      return finishReservation(userId, draft, draft.planOptions[0], text);
+    }
+  }
+
+  if (decision === "decline") {
+    const wasDuplicate = draft.pendingKind === "duplicate";
+    const wasWaitlist = draft.pendingKind === "waitlist";
+    clearConversation(userId);
+    if (wasDuplicate) {
+      return { text: "已取消這次的重複訂位，您原本的訂位不受影響。", reservation: null };
+    }
+    if (wasWaitlist) {
+      return { text: "已取消登記候補。若要預約其他時段，歡迎再告訴我。", reservation: null };
+    }
+    return { text: "已取消目前的訂位流程。若要重新預約，請告訴我日期、時間、人數和電話。", reservation: null };
+  }
+
+  return null;
+}
+
+function handleWithRules(userId, text, conversation, draft) {
+  if (conversation.awaitingConfirmation) {
+    if (draft.pendingKind === "plan" || draft.guestCount > 4) {
+      const selectedPlan = findPlanChoice(text, draft.planOptions ?? []);
+      if (selectedPlan) return finishReservation(userId, draft, selectedPlan, text);
+    }
+    if (confirmWords(text)) {
+      const handled = handlePendingDecision(userId, conversation, draft, "confirm", text);
+      if (handled) return handled;
+    }
+    if (declineWords(text)) {
+      const handled = handlePendingDecision(userId, conversation, draft, "decline", text);
+      if (handled) return handled;
+    }
+  }
+
+  const updates = parseUpdates(text);
+  const nextDraft = applyUpdates(draft, updates);
+  return askForDetails(userId, nextDraft, updates, text);
 }
 
 function updatesFromGemini(analysis) {
@@ -435,42 +848,19 @@ function updatesFromGemini(analysis) {
   let phone = null;
   let phoneInvalid = false;
   if (analysis.phone) {
-    const normalized = normalizePhone(analysis.phone);
-    if (normalized) {
-      phone = normalized;
-    } else {
-      phoneInvalid = true;
-    }
+    const normalized = normalizePhoneValue(analysis.phone);
+    if (normalized) phone = normalized;
+    else phoneInvalid = true;
   }
 
   return {
     date,
     time,
     guestCount: analysis.guestCount,
+    guestName: analysis.guestName,
     phone,
     phoneInvalid,
   };
-}
-
-function handleWithRules(userId, text, conversation, draft) {
-  if (conversation.awaitingConfirmation) {
-    if (draft.guestCount > 4) {
-      const selectedPlan = findPlanChoice(text, draft.planOptions ?? []);
-      if (selectedPlan) return finishReservation(userId, draft, selectedPlan, text);
-      if (!hasAnyUpdate(parseUpdates(text))) {
-        return { text: confirmationPrompt(draft, draft.planOptions ?? []), reservation: null };
-      }
-    } else {
-      if (confirmWords(text)) return finishReservation(userId, draft, draft.planOptions?.[0], text);
-      if (!hasAnyUpdate(parseUpdates(text))) {
-        return { text: confirmationPrompt(draft, draft.planOptions ?? []), reservation: null };
-      }
-    }
-  }
-
-  const updates = parseUpdates(text);
-  const nextDraft = applyUpdates(draft, updates);
-  return askForDetails(userId, nextDraft, updates, text);
 }
 
 export async function handleMessage(userId, message) {
@@ -478,33 +868,68 @@ export async function handleMessage(userId, message) {
   const command = text.toLocaleLowerCase("en-US");
   const withMeta = (result, engine, model = null) => ({ ...result, meta: { engine, model } });
 
-  // Fast deterministic paths save Gemini quota and keep exact commands instant.
+  // 1. Fast deterministic commands & shortcuts (0 API quota).
   if (command === "/help" || text === "幫助" || text === "訂位說明") {
     return withMeta({ text: helpText(), reservation: null }, "fast-path");
   }
-  if (command === "/cancel" || cancelWords(text)) {
-    clearConversation(userId);
-    return withMeta(
-      { text: "已取消目前的訂位流程。若要重新預約，請告訴我日期、時間、人數和電話。", reservation: null },
-      "fast-path",
-    );
-  }
   if (command === "/new") clearConversation(userId);
+
+  const fastCmd = parseFastCommand(text);
+  if (fastCmd) {
+    if (fastCmd.kind === "set_time") {
+      return withMeta(await handleSetSimulatedTime(fastCmd.value), "fast-path");
+    }
+    if (fastCmd.kind === "lookup") {
+      return withMeta({ text: formatLookupReply(fastCmd.target), reservation: null }, "fast-path");
+    }
+    if (fastCmd.kind === "cancel_code") {
+      return withMeta(await handleCancelCode(fastCmd.code), "fast-path");
+    }
+    if (fastCmd.kind === "confirm_hold") {
+      return withMeta(await handleConfirmHold(fastCmd.code), "fast-path");
+    }
+    if (fastCmd.kind === "decline_hold") {
+      return withMeta(await handleDeclineHold(fastCmd.code), "fast-path");
+    }
+  }
 
   const conversation = getConversation(userId);
   let draft = emptyDraft(conversation.draft ?? {});
 
-  // Fast path for unambiguous confirmations / plan codes when already waiting for confirmation.
+  // 2. Fast confirmation / decline when awaiting user reply or when user has an active waitlist hold.
   if (conversation.awaitingConfirmation) {
-    if (draft.guestCount > 4) {
+    if (draft.pendingKind === "plan" || draft.guestCount > 4) {
       const selectedPlan = findPlanChoice(text, draft.planOptions ?? []);
       if (selectedPlan) return withMeta(finishReservation(userId, draft, selectedPlan, text), "fast-path");
-    } else if (confirmWords(text)) {
-      return withMeta(finishReservation(userId, draft, draft.planOptions?.[0], text), "fast-path");
+    }
+    if (confirmWords(text)) {
+      const handled = handlePendingDecision(userId, conversation, draft, "confirm", text);
+      if (handled) return withMeta(handled, "fast-path");
+    }
+    if (declineWords(text)) {
+      const handled = handlePendingDecision(userId, conversation, draft, "decline", text);
+      if (handled) return withMeta(handled, "fast-path");
+    }
+  } else {
+    const activeHold = findActiveHoldForUser(userId);
+    if (activeHold && confirmWords(text)) {
+      return withMeta(await handleConfirmHold(activeHold.code), "fast-path");
+    }
+    if (activeHold && declineWords(text)) {
+      return withMeta(await handleDeclineHold(activeHold.code), "fast-path");
+    }
+    if (command === "/cancel" || declineWords(text)) {
+      clearConversation(userId);
+      return withMeta(
+        { text: "已取消目前的訂位流程。若要重新預約，請告訴我日期、時間、人數和電話。", reservation: null },
+        "fast-path",
+      );
     }
   }
 
+  // 3. Gemini multi-model semantic parsing (with automatic fallback & cooldown).
   if (isGeminiEnabled()) {
+    const activeHold = findActiveHoldForUser(userId);
     const planDescriptions = (draft.planOptions ?? []).map(
       (plan, index) => `${String.fromCharCode(65 + index)}：${planLabel(plan)}`,
     );
@@ -512,6 +937,8 @@ export async function handleMessage(userId, message) {
       message: text,
       draft,
       awaitingConfirmation: conversation.awaitingConfirmation,
+      pendingKind: draft.pendingKind,
+      hasActiveHold: Boolean(activeHold),
       planDescriptions,
       recentMessages: draft.recentMessages,
       todayDate: todayDate(),
@@ -522,21 +949,22 @@ export async function handleMessage(userId, message) {
     if (geminiResult) {
       const { model, analysis } = geminiResult;
 
-      if (analysis.intent === "cancel") {
+      if (analysis.intent === "set_time" && analysis.simDateTime) {
+        return withMeta(await handleSetSimulatedTime(analysis.simDateTime), "gemini", model);
+      }
+      if (analysis.intent === "lookup" && analysis.lookupTarget) {
+        return withMeta({ text: formatLookupReply(analysis.lookupTarget), reservation: null }, "gemini", model);
+      }
+      if (analysis.intent === "cancel_booking" && analysis.lookupTarget) {
+        return withMeta(await handleCancelCode(analysis.lookupTarget), "gemini", model);
+      }
+      if (analysis.intent === "help") {
+        return withMeta({ text: analysis.reply ? `${analysis.reply}\n\n${restaurantInfo}` : helpText(), reservation: null }, "gemini", model);
+      }
+      if (analysis.intent === "cancel_flow") {
         clearConversation(userId);
         return withMeta(
-          {
-            text: analysis.reply || "已取消目前的訂位流程。若要重新預約，請告訴我日期、時間、人數和電話。",
-            reservation: null,
-          },
-          "gemini",
-          model,
-        );
-      }
-
-      if (analysis.intent === "help") {
-        return withMeta(
-          { text: analysis.reply ? `${analysis.reply}\n\n${restaurantInfo}` : helpText(), reservation: null },
+          { text: analysis.reply || "已取消目前的訂位流程。若要重新預約，請告訴我日期、時間、人數和電話。", reservation: null },
           "gemini",
           model,
         );
@@ -549,16 +977,36 @@ export async function handleMessage(userId, message) {
           if (selectedPlan) return withMeta(finishReservation(userId, draft, selectedPlan, text), "gemini", model);
         }
         if (analysis.intent === "confirm") {
-          if (draft.guestCount <= 4) {
-            return withMeta(finishReservation(userId, draft, draft.planOptions[0], text), "gemini", model);
-          }
-          if (draft.planOptions.length === 1) {
-            return withMeta(finishReservation(userId, draft, draft.planOptions[0], text), "gemini", model);
-          }
+          const handled = handlePendingDecision(userId, conversation, draft, "confirm", text);
+          if (handled) return withMeta(handled, "gemini", model);
+        }
+        if (analysis.intent === "decline") {
+          const handled = handlePendingDecision(userId, conversation, draft, "decline", text);
+          if (handled) return withMeta(handled, "gemini", model);
+        }
+      } else if (activeHold) {
+        if (analysis.intent === "confirm") {
+          return withMeta(await handleConfirmHold(activeHold.code), "gemini", model);
+        }
+        if (analysis.intent === "decline") {
+          return withMeta(await handleDeclineHold(activeHold.code), "gemini", model);
         }
       }
 
       const updates = updatesFromGemini(analysis);
+      // Merge regex phone/name fallback if Gemini left them blank while regex caught them.
+      if (!updates.phone) {
+        const regexPhone = parsePhone(text);
+        if (regexPhone) {
+          updates.phone = regexPhone;
+          updates.phoneInvalid = false;
+        }
+      }
+      if (!updates.guestName) {
+        const regexName = parseGuestName(text);
+        if (regexName) updates.guestName = regexName;
+      }
+
       if (hasAnyUpdate(updates) || updates.phoneInvalid) {
         draft = applyUpdates(draft, updates);
         return withMeta(askForDetails(userId, draft, updates, text, analysis.reply), "gemini", model);
@@ -566,21 +1014,17 @@ export async function handleMessage(userId, message) {
 
       if (analysis.intent === "inquiry" || analysis.intent === "other") {
         const baseReply = analysis.reply || "您好，如需訂位，請告訴我預約日期、時間、人數與聯絡電話。";
-        if (conversation.awaitingConfirmation) {
+        if (conversation.awaitingConfirmation && draft.pendingKind === "plan") {
           const reply = `${baseReply}\n\n您目前有一筆待確認的訂位：\n${confirmationPrompt(draft, draft.planOptions)}`;
           return withMeta(saveDraft(userId, draft, text, reply, true), "gemini", model);
         }
-        return withMeta(saveDraft(userId, draft, text, baseReply, false), "gemini", model);
-      }
-
-      if (conversation.awaitingConfirmation) {
-        return withMeta({ text: confirmationPrompt(draft, draft.planOptions), reservation: null }, "gemini", model);
+        return withMeta(saveDraft(userId, draft, text, baseReply, conversation.awaitingConfirmation), "gemini", model);
       }
 
       return withMeta(askForDetails(userId, draft, updates, text, analysis.reply), "gemini", model);
     }
   }
 
-  // Graceful fallback to rule-based parser when Gemini is disabled or all models are overloaded.
+  // 4. Graceful rule-based fallback.
   return withMeta(handleWithRules(userId, text, conversation, draft), "rules");
 }

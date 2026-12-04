@@ -4,14 +4,30 @@ import { readFileSync } from "node:fs";
 import { config } from "./config.mjs";
 import { handleMessage } from "./assistant.mjs";
 import {
+  advanceSimulatedClock,
+  cancelByCode,
   claimWebhookEvent,
+  clearAllTestData,
   completeWebhookEvent,
+  confirmWaitlistHold,
+  createReservation,
   database,
+  declineWaitlistHold,
+  getCurrentClock,
   getDashboardData,
+  getTablePlans,
+  isWithinReservationHours,
+  joinWaitlist,
+  lookupByIdentifier,
+  normalizePhoneValue,
+  processDueEvents,
+  requiredTableCapacity,
+  setSimulatedClock,
   updateReservationStatus,
 } from "./database.mjs";
 import { getGeminiStatus } from "./gemini.mjs";
 import { replyText, verifyLineSignature } from "./line.mjs";
+import { dispatchNotifications, registerNotificationListener } from "./notifications.mjs";
 
 const maxBodyBytes = 1024 * 1024;
 const userQueues = new Map();
@@ -38,7 +54,7 @@ function corsHeaders(request) {
   }
   const headers = {
     "Access-Control-Allow-Origin": allowedOrigin,
-    "Access-Control-Allow-Methods": "GET, POST, PATCH, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Cache-Control, Pragma",
     Vary: "Origin",
   };
@@ -115,24 +131,54 @@ function broadcastEvent(eventName, payload) {
 function notifyReservationCreated(reservation) {
   broadcastEvent("reservation_created", {
     id: reservation.id,
+    code: reservation.code,
     date: reservation.date,
     time: reservation.time,
     period: reservation.period,
     guestCount: reservation.guestCount,
+    guestName: reservation.guestName,
     status: reservation.status,
   });
 }
 
-function notifyReservationUpdated(reservation) {
+function notifyReservationUpdated(reservation = {}) {
   broadcastEvent("reservation_updated", {
-    id: reservation.id,
-    date: reservation.date,
-    time: reservation.time,
-    period: reservation.period,
-    guestCount: reservation.guestCount,
-    status: reservation.status,
+    id: reservation.id ?? null,
+    code: reservation.code ?? "",
+    date: reservation.date ?? "",
+    time: reservation.time ?? "",
+    period: reservation.period ?? "",
+    guestCount: reservation.guestCount ?? null,
+    status: reservation.status ?? "",
   });
 }
+
+const unregisterNotifications = registerNotificationListener((notif) => {
+  broadcastEvent("notification_created", notif);
+});
+
+let tickingDueEvents = false;
+async function runDueEventsTick() {
+  if (tickingDueEvents) return;
+  tickingDueEvents = true;
+  try {
+    const due = processDueEvents();
+    if (due.notifications.length > 0) {
+      await dispatchNotifications(due.notifications);
+    }
+    if (due.changed) {
+      notifyReservationUpdated({});
+    }
+  } catch (error) {
+    console.error("[scheduler] 檢查到期提醒／保留逾時失敗：", error.message);
+  } finally {
+    tickingDueEvents = false;
+  }
+}
+
+const dueTimer = setInterval(() => {
+  void runDueEventsTick();
+}, 5000);
 
 async function processMessageEvent(event) {
   const eventId = event.webhookEventId;
@@ -146,7 +192,14 @@ async function processMessageEvent(event) {
     } else {
       const result = await handleMessage(userId, event.message.text ?? "");
       responseText = result.text;
-      if (result.reservation) notifyReservationCreated(result.reservation);
+      if (result.reservation) {
+        if (result.reservation.status === "cancelled") notifyReservationUpdated(result.reservation);
+        else notifyReservationCreated(result.reservation);
+      } else if (result.clockChanged || (result.notifications && result.notifications.length > 0)) {
+        notifyReservationUpdated({});
+      } else if (/候補編號：W\d+/u.test(responseText)) {
+        notifyReservationUpdated({});
+      }
     }
   } catch (error) {
     console.error("處理 LINE 訂位訊息時發生錯誤：", error.message);
@@ -232,6 +285,7 @@ const server = createServer(async (request, response) => {
       ok: true,
       service: "restaurant-reservations",
       timeZone: config.timeZone,
+      clock: getCurrentClock(),
       ai: getGeminiStatus(),
     });
   }
@@ -284,6 +338,52 @@ const server = createServer(async (request, response) => {
     return sendJson(request, response, 200, getDashboardData(date, time || "all", period));
   }
 
+  // Admin quick create (for backfilling P03-P07 or front-desk bookings without LINE).
+  if (request.method === "POST" && url.pathname === "/api/reservations") {
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch {
+      return sendJson(request, response, 400, { error: "無效的 JSON 內容。" });
+    }
+
+    const date = String(payload?.date ?? "").trim();
+    const time = String(payload?.time ?? "").trim();
+    const guestCount = Number(payload?.guestCount);
+    const guestName = String(payload?.guestName ?? "").trim() || "顧客";
+    const phone = normalizePhoneValue(payload?.phone ?? "");
+
+    if (!validDate(date) || !validTime(time)) {
+      return sendJson(request, response, 400, { error: "請提供有效日期與時間。" });
+    }
+    if (!isWithinReservationHours(time)) {
+      return sendJson(request, response, 400, { error: "時間不在可訂位時段內（中午 11:30–13:00、晚上 17:00–18:30）。" });
+    }
+    if (!Number.isInteger(guestCount) || guestCount < 1 || guestCount > 36) {
+      return sendJson(request, response, 400, { error: "用餐人數須為 1 到 36 位。" });
+    }
+    if (!phone) {
+      return sendJson(request, response, 400, { error: "請提供有效的台灣聯絡電話。" });
+    }
+
+    const plans = getTablePlans(date, time, guestCount);
+    if (plans.length === 0) {
+      if (payload?.joinWaitlistOnFull && requiredTableCapacity(guestCount)) {
+        const joined = joinWaitlist({ date, time, guestCount, guestName, phone, lineUserId: "" });
+        notifyReservationUpdated({});
+        return sendJson(request, response, 201, { waitlist: joined.item, position: joined.position });
+      }
+      return sendJson(request, response, 409, { error: "此時段對應桌型已客滿，可改為登記候補。" });
+    }
+
+    const reservation = createReservation({ date, time, guestCount, guestName, phone, lineUserId: "" }, plans[0]);
+    if (!reservation) {
+      return sendJson(request, response, 409, { error: "建立訂位失敗，座位已被佔用。" });
+    }
+    notifyReservationCreated(reservation);
+    return sendJson(request, response, 201, { reservation });
+  }
+
   const statusMatch = /^\/api\/reservations\/(\d+)\/status$/u.exec(url.pathname);
   if (request.method === "PATCH" && statusMatch) {
     let payload;
@@ -305,8 +405,105 @@ const server = createServer(async (request, response) => {
       return sendJson(request, response, 409, { error: "原桌位已被其他訂位使用，無法恢復成待入座或用餐中。" });
     }
 
+    const delivered = await dispatchNotifications(outcome.notifications ?? []);
     notifyReservationUpdated(outcome.reservation);
-    return sendJson(request, response, 200, { reservation: outcome.reservation });
+    return sendJson(request, response, 200, {
+      reservation: outcome.reservation,
+      offered: outcome.offered ?? null,
+      notifications: delivered,
+    });
+  }
+
+  // Waitlist actions: confirm hold, decline hold, cancel waitlist
+  const waitlistActionMatch = /^\/api\/waitlist\/([A-Za-z0-9#]+)\/(confirm|decline|cancel)$/u.exec(url.pathname);
+  if (request.method === "POST" && waitlistActionMatch) {
+    const code = waitlistActionMatch[1];
+    const action = waitlistActionMatch[2];
+
+    if (action === "confirm") {
+      const outcome = confirmWaitlistHold(code);
+      if (outcome.error === "NOT_FOUND") return sendJson(request, response, 404, { error: "找不到此候補編號。" });
+      if (outcome.error === "EXPIRED") {
+        await dispatchNotifications(outcome.notifications ?? []);
+        notifyReservationUpdated({});
+        return sendJson(request, response, 409, { error: "候補保留已超過 10 分鐘時限。" });
+      }
+      if (outcome.error) return sendJson(request, response, 409, { error: "目前無法確認此候補保留。" });
+      const delivered = await dispatchNotifications(outcome.notifications ?? []);
+      notifyReservationCreated(outcome.reservation);
+      return sendJson(request, response, 200, {
+        reservation: outcome.reservation,
+        waitlist: outcome.waitlist,
+        notifications: delivered,
+      });
+    }
+
+    if (action === "decline") {
+      const outcome = declineWaitlistHold(code, "declined");
+      if (outcome.error) return sendJson(request, response, 409, { error: "目前無法放棄此候補保留。" });
+      const delivered = await dispatchNotifications(outcome.notifications ?? []);
+      notifyReservationUpdated({});
+      return sendJson(request, response, 200, {
+        waitlist: outcome.waitlist,
+        offered: outcome.offered ?? null,
+        notifications: delivered,
+      });
+    }
+
+    const outcome = cancelByCode(code);
+    if (outcome.error) return sendJson(request, response, 409, { error: "無法取消此候補。" });
+    const delivered = await dispatchNotifications(outcome.notifications ?? []);
+    notifyReservationUpdated({});
+    return sendJson(request, response, 200, { waitlist: outcome.waitlist, notifications: delivered });
+  }
+
+  // Hash Table lookup API
+  if (request.method === "GET" && url.pathname === "/api/lookup") {
+    const query = url.searchParams.get("q") ?? "";
+    return sendJson(request, response, 200, lookupByIdentifier(query));
+  }
+
+  // Simulated clock control API
+  if (request.method === "POST" && url.pathname === "/api/clock") {
+    let payload;
+    try {
+      payload = await readJsonBody(request);
+    } catch {
+      return sendJson(request, response, 400, { error: "無效的 JSON 內容。" });
+    }
+
+    const action = String(payload?.action ?? "set");
+    let clock;
+    if (action === "reset") {
+      clock = setSimulatedClock("", "");
+    } else if (action === "advance") {
+      const minutes = Number(payload?.minutes);
+      if (!Number.isFinite(minutes)) return sendJson(request, response, 400, { error: "請提供有效推進分鐘數。" });
+      clock = advanceSimulatedClock(minutes);
+    } else {
+      const date = String(payload?.date ?? "").trim();
+      const time = String(payload?.time ?? "").trim();
+      if (!validDate(date) || !validTime(time)) {
+        return sendJson(request, response, 400, { error: "請提供有效的模擬日期與時間。" });
+      }
+      clock = setSimulatedClock(date, time);
+    }
+
+    const due = processDueEvents();
+    const delivered = await dispatchNotifications(due.notifications);
+    broadcastEvent("clock_updated", { clock, triggeredCount: delivered.length });
+    if (due.changed || delivered.length > 0) {
+      notifyReservationUpdated({});
+    }
+    return sendJson(request, response, 200, { clock, notifications: delivered });
+  }
+
+  // Clear all test data for clean script testing
+  if (request.method === "POST" && url.pathname === "/api/admin/reset") {
+    clearAllTestData();
+    notifyReservationUpdated({});
+    broadcastEvent("clock_updated", { clock: getCurrentClock(), triggeredCount: 0 });
+    return sendJson(request, response, 200, { ok: true, clock: getCurrentClock() });
   }
 
   if (request.method === "POST" && url.pathname === "/api/test-chat") {
@@ -327,10 +524,19 @@ const server = createServer(async (request, response) => {
     const startedAt = Date.now();
     try {
       const result = await enqueueForUser(userId, () => handleMessage(userId, message));
-      if (result.reservation) notifyReservationCreated(result.reservation);
+      if (result.reservation) {
+        if (result.reservation.status === "cancelled") notifyReservationUpdated(result.reservation);
+        else notifyReservationCreated(result.reservation);
+      } else if (result.clockChanged || (result.notifications && result.notifications.length > 0)) {
+        notifyReservationUpdated({});
+      } else if (/候補編號：W\d+/u.test(result.text)) {
+        notifyReservationUpdated({});
+      }
+
       return sendJson(request, response, 200, {
         text: result.text,
-        reservation: result.reservation,
+        reservation: result.reservation ?? null,
+        clock: getCurrentClock(),
         meta: result.meta ?? { engine: "unknown", model: null },
         elapsedMs: Date.now() - startedAt,
         ai: getGeminiStatus(),
@@ -400,9 +606,12 @@ server.listen(config.port, "0.0.0.0", () => {
   } else {
     console.log("AI 對話模式：規則式問答（未設定 GEMINI_API_KEY）");
   }
+  void runDueEventsTick();
 });
 
 function shutdown() {
+  clearInterval(dueTimer);
+  unregisterNotifications();
   for (const [client, heartbeat] of eventClients) {
     clearInterval(heartbeat);
     client.end();

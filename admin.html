@@ -8,17 +8,17 @@
     :root { color-scheme: light; font-family: "Segoe UI", "Noto Sans TC", sans-serif; color: #172033; background: #f3f6fb; }
     * { box-sizing: border-box; }
     body { margin: 0; }
-    header { padding: 20px clamp(16px, 4vw, 48px); color: white; background: #14213d; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; }
-    header h1 { margin: 0 0 5px; font-size: clamp(22px, 3vw, 30px); }
-    header p { margin: 0; color: #d8e2f4; }
+    header { padding: 18px clamp(16px, 4vw, 48px); color: white; background: #14213d; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; }
+    header h1 { margin: 0 0 4px; font-size: clamp(22px, 3vw, 28px); }
+    header p { margin: 0; color: #d8e2f4; font-size: 14px; }
     .header-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .header-link { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 14px; border-radius: 10px; background: #22c55e; color: #062814; font-weight: 750; text-decoration: none; font-size: 14px; }
+    .header-link { display: inline-flex; align-items: center; min-height: 38px; padding: 8px 14px; border-radius: 10px; background: #22c55e; color: #062814; font-weight: 750; text-decoration: none; font-size: 14px; }
     .header-link:hover { filter: brightness(1.05); }
-    .header-btn { min-height: 40px; padding: 8px 14px; border-radius: 10px; border: 1px solid #64748b; background: #1e293b; color: white; font-weight: 650; font-size: 13px; cursor: pointer; }
-    main { width: min(1220px, calc(100% - 28px)); margin: 20px auto 48px; display: grid; gap: 18px; }
-    .panel { padding: clamp(16px, 3vw, 24px); border: 1px solid #e0e7f0; border-radius: 16px; background: white; box-shadow: 0 8px 28px #1a31500c; }
+    .header-btn { min-height: 38px; padding: 8px 14px; border-radius: 10px; border: 1px solid #64748b; background: #1e293b; color: white; font-weight: 650; font-size: 13px; cursor: pointer; }
+    main { width: min(1240px, calc(100% - 28px)); margin: 18px auto 48px; display: grid; gap: 16px; }
+    .panel { padding: clamp(15px, 2.6vw, 22px); border: 1px solid #e0e7f0; border-radius: 16px; background: white; box-shadow: 0 8px 28px #1a31500c; }
     .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
-    .panel h2 { margin: 0; font-size: 20px; }
+    .panel h2 { margin: 0; font-size: 19px; }
     .live-pill { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border-radius: 999px; background: #ecfdf5; color: #047857; font-size: 12px; font-weight: 700; border: 1px solid #a7f3d0; }
     .live-dot { width: 8px; height: 8px; border-radius: 999px; background: #10b981; }
     .live-pill.offline { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
@@ -26,8 +26,8 @@
     .live-pill.demo { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
     .live-pill.demo .live-dot { background: #3b82f6; }
 
-    /* Connection banner for GitHub Pages / remote backend */
-    .conn-bar { padding: 14px 18px; border: 1px solid #cbd5e1; border-radius: 14px; background: #f8fafd; display: grid; gap: 12px; }
+    /* Connection & Clock Bars */
+    .conn-bar { padding: 12px 16px; border: 1px solid #cbd5e1; border-radius: 14px; background: #f8fafd; display: grid; gap: 10px; }
     .conn-summary { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: #334155; }
     .conn-summary strong { color: #14213d; }
     .conn-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -36,24 +36,39 @@
     .conn-form label { flex: 1 1 230px; }
     .conn-hint { width: 100%; margin: 0; font-size: 12px; color: #64748b; }
 
-    /* Real-time overview cards (Option 2) */
+    .clock-panel { border-color: #c7d2fe; background: linear-gradient(135deg, #f8faff 0%, #eef2ff 100%); }
+    .clock-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+    .clock-display { display: grid; gap: 4px; }
+    .clock-badge { display: inline-flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 800; color: #1e1b4b; }
+    .clock-tag { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: #dbeafe; color: #1e40af; }
+    .clock-tag.sim { background: #ede9fe; color: #6d28d9; border: 1px solid #c4b5fd; }
+    .clock-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+    .clock-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+    .preset-label { font-size: 12px; color: #475569; font-weight: 650; }
+
+    /* Real-time overview cards */
     .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-    .kpi-card { padding: 14px 16px; border: 1px solid #e2e8f0; border-radius: 13px; background: #f8fafd; display: grid; gap: 6px; align-content: start; }
+    .kpi-card { padding: 13px 15px; border: 1px solid #e2e8f0; border-radius: 13px; background: #f8fafd; display: grid; gap: 5px; align-content: start; }
     .kpi-card.highlight { border-color: #bfdbfe; background: #eff6ff; }
     .kpi-label { color: #526078; font-size: 13px; font-weight: 650; }
-    .kpi-value { font-size: 24px; font-weight: 800; color: #14213d; line-height: 1.2; }
-    .kpi-sub { color: #475569; font-size: 13px; line-height: 1.45; }
+    .kpi-value { font-size: 23px; font-weight: 800; color: #14213d; line-height: 1.2; }
+    .kpi-sub { color: #475569; font-size: 12.5px; line-height: 1.45; }
     .kpi-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
     .mini-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; }
     .mini-badge.reserved { background: #fef3c7; color: #92400e; }
     .mini-badge.seated { background: #fee2e2; color: #991b1b; }
+    .mini-badge.held { background: #ede9fe; color: #6d28d9; }
     .mini-badge.completed { background: #e2e8f0; color: #334155; }
     .mini-badge.cancelled { background: #f1f5f9; color: #64748b; }
     .upcoming-action { margin-top: 4px; }
 
-    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 14px; }
-    label { display: grid; gap: 5px; color: #526078; font-size: 13px; font-weight: 650; }
-    input, select, button { min-height: 40px; padding: 8px 11px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; color: #172033; font: inherit; }
+    .ds-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    .ds-box { padding: 10px 13px; border-radius: 11px; border: 1px solid #e2e8f0; background: #fafcff; font-size: 12.5px; color: #334155; }
+    .ds-box strong { display: block; color: #14213d; margin-bottom: 3px; font-size: 13px; }
+
+    .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; }
+    label { display: grid; gap: 4px; color: #526078; font-size: 12.5px; font-weight: 650; }
+    input, select, button { min-height: 38px; padding: 7px 10px; border: 1px solid #cbd5e1; border-radius: 9px; background: #fff; color: #172033; font: inherit; font-size: 13.5px; }
     button { border-color: #1d4ed8; background: #1d4ed8; color: white; font-weight: 700; cursor: pointer; }
     button.secondary { border-color: #cbd5e1; color: #26344d; background: white; }
     button.btn-sm { min-height: 30px; padding: 4px 10px; font-size: 12px; border-radius: 7px; }
@@ -61,58 +76,88 @@
     button.btn-leave { border-color: #2563eb; background: #2563eb; color: white; }
     button.btn-cancel { border-color: #fca5a5; background: #fff5f5; color: #b91c1c; }
     button.btn-restore { border-color: #cbd5e1; background: #f8fafc; color: #334155; }
+    button.btn-danger { border-color: #dc2626; background: #dc2626; color: white; }
+    button.btn-purple { border-color: #7c3aed; background: #7c3aed; color: white; }
     button:hover { filter: brightness(.95); }
     button:disabled { opacity: .55; cursor: wait; }
 
     .period-switch { display: inline-flex; gap: 6px; padding: 4px; border: 1px solid #d6dfeb; border-radius: 11px; background: #f1f5fb; }
-    .period-tab { min-height: 36px; padding: 6px 14px; border: 0; border-radius: 8px; background: transparent; color: #3d4d66; font-weight: 650; }
+    .period-tab { min-height: 34px; padding: 5px 14px; border: 0; border-radius: 8px; background: transparent; color: #3d4d66; font-weight: 650; }
     .period-tab.active { background: #14213d; color: white; }
-    .hours-bar { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
-    .hours-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 1px solid #dbe4f0; border-radius: 999px; background: #f8fafd; color: #334155; font-size: 13px; }
+    .hours-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+    .hours-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border: 1px solid #dbe4f0; border-radius: 999px; background: #f8fafd; color: #334155; font-size: 12.5px; }
     .hours-pill strong { color: #14213d; }
     .hours-pill.active { border-color: #1d4ed8; background: #eff6ff; color: #1e3a8a; }
-    .legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 7px 0 15px; color: #53627a; font-size: 13px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 6px 0 14px; color: #53627a; font-size: 13px; }
     .swatch { display: inline-block; width: 13px; height: 13px; margin-right: 6px; border-radius: 4px; vertical-align: -2px; }
 
-    .room { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 16px; border: 2px solid #d6dfeb; border-radius: 14px; background: #f8fafd; }
+    .room { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 14px; border: 2px solid #d6dfeb; border-radius: 14px; background: #f8fafd; }
     .zone { min-width: 0; padding: 12px; border: 1px dashed #c5d0df; border-radius: 10px; }
-    .zone h3 { margin: 0 0 10px; color: #46536a; font-size: 14px; }
+    .zone h3 { margin: 0 0 10px; color: #46536a; font-size: 14px; display: flex; justify-content: space-between; align-items: center; }
+    .zone-count { font-size: 13px; padding: 2px 9px; border-radius: 999px; background: #e2e8f0; color: #1e293b; }
+    .zone-count.full { background: #fee2e2; color: #991b1b; }
     .tables { display: grid; grid-template-columns: repeat(3, minmax(110px, 1fr)); gap: 10px; }
-    .table-card { min-height: 106px; padding: 10px 8px; display: grid; align-content: center; justify-items: center; gap: 4px; border: 2px solid #1d4ed8; border-radius: 12px; color: white; background: #2563eb; font-weight: 750; text-align: center; }
+    .table-card { min-height: 112px; padding: 10px 8px; display: grid; align-content: center; justify-items: center; gap: 3px; border: 2px solid #1d4ed8; border-radius: 12px; color: white; background: #2563eb; font-weight: 750; text-align: center; }
     .table-card.reserved { border-color: #b45309; background: #d97706; }
+    .table-card.held { border-color: #6d28d9; background: #7c3aed; }
     .table-card.seated { border-color: #b91c1c; background: #dc2626; }
-    .table-card small { font-weight: 500; opacity: .95; font-size: 12px; line-height: 1.3; }
-    .table-card .card-action { margin-top: 4px; min-height: 26px; padding: 3px 9px; font-size: 11px; border-radius: 6px; border: 1px solid #ffffffaa; background: #ffffff26; color: white; font-weight: 700; }
+    .table-card small { font-weight: 500; opacity: .96; font-size: 11.5px; line-height: 1.3; }
+    .table-card .card-actions { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; justify-content: center; }
+    .table-card .card-action { min-height: 25px; padding: 2px 8px; font-size: 11px; border-radius: 6px; border: 1px solid #ffffffaa; background: #ffffff26; color: white; font-weight: 700; }
     .table-card .card-action:hover { background: #ffffff44; }
-    .summary-line { margin: 13px 0 0; color: #526078; font-size: 14px; }
+    .summary-line { margin: 12px 0 0; color: #526078; font-size: 13.5px; }
 
-    .period-sections { display: grid; gap: 18px; margin-top: 14px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .sub-card { padding: 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafd; margin-bottom: 14px; }
+    .sub-card h3 { margin: 0 0 10px; font-size: 15px; color: #14213d; }
+    .quick-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; }
+    .quick-form label { flex: 1 1 115px; }
+    .lookup-result { margin-top: 10px; padding: 10px 12px; border-radius: 9px; background: white; border: 1px solid #dbe4f0; font-size: 13px; white-space: pre-wrap; display: none; }
+    .lookup-result.show { display: block; }
+
+    .period-sections { display: grid; gap: 16px; margin-top: 14px; }
     .period-block { border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
     .period-block.active { border-color: #93c5fd; box-shadow: 0 0 0 2px #dbeafe; }
-    .period-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 12px 16px; background: #f8fafd; border-bottom: 1px solid #e2e8f0; }
-    .period-header h3 { margin: 0; font-size: 16px; color: #14213d; }
-    .period-meta { color: #526078; font-size: 13px; }
+    .period-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 11px 15px; background: #f8fafd; border-bottom: 1px solid #e2e8f0; }
+    .period-header h3 { margin: 0; font-size: 15.5px; color: #14213d; }
+    .period-meta { color: #526078; font-size: 12.5px; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; white-space: nowrap; }
-    th, td { padding: 10px 11px; border-bottom: 1px solid #e8edf4; text-align: left; }
-    th { color: #526078; background: #f7f9fc; font-size: 13px; }
-    td { font-size: 14px; }
+    th, td { padding: 9px 10px; border-bottom: 1px solid #e8edf4; text-align: left; }
+    th { color: #526078; background: #f7f9fc; font-size: 12.5px; }
+    td { font-size: 13.5px; }
     tbody tr:last-child td { border-bottom: 0; }
-    tbody tr.muted { opacity: .62; background: #fafbfd; }
+    tbody tr.muted { opacity: .6; background: #fafbfd; }
     .status-tag { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
     .status-tag.reserved { background: #fef3c7; color: #92400e; }
     .status-tag.seated { background: #fee2e2; color: #991b1b; }
     .status-tag.completed { background: #e2e8f0; color: #334155; }
-    .status-tag.cancelled { background: #f1f5f9; color: #64748b; text-decoration: line-through; }
+    .status-tag.cancelled, .status-tag.expired { background: #f1f5f9; color: #64748b; }
+    .status-tag.waiting { background: #dbeafe; color: #1e40af; }
+    .status-tag.offered { background: #ede9fe; color: #6d28d9; }
+    .status-tag.confirmed { background: #dcfce7; color: #166534; }
     .row-actions { display: inline-flex; gap: 6px; }
-    .empty { padding: 24px 12px; color: #64748b; text-align: center; }
+    .empty { padding: 20px 12px; color: #64748b; text-align: center; }
     .notice { color: #64748b; font-size: 13px; margin: 0; }
-    #toast { position: fixed; right: 18px; bottom: 18px; z-index: 5; max-width: min(420px, calc(100vw - 36px)); padding: 14px 18px; border-radius: 12px; color: white; background: #14213d; box-shadow: 0 8px 30px #0f172a33; opacity: 0; transform: translateY(10px); pointer-events: none; transition: .2s ease; }
+
+    .notif-list { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+    .notif-item { padding: 10px 12px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafd; display: grid; gap: 4px; font-size: 13px; }
+    .notif-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 12px; color: #475569; }
+    .notif-kind { font-weight: 750; padding: 1px 8px; border-radius: 999px; }
+    .notif-kind.dining_reminder { background: #fef3c7; color: #92400e; }
+    .notif-kind.waitlist_hold { background: #ede9fe; color: #6d28d9; }
+    .notif-kind.waitlist_confirmed { background: #dcfce7; color: #166534; }
+    .notif-kind.waitlist_timeout, .notif-kind.waitlist_cancelled { background: #fee2e2; color: #991b1b; }
+
+    #toast { position: fixed; right: 18px; bottom: 18px; z-index: 5; max-width: min(440px, calc(100vw - 36px)); padding: 13px 17px; border-radius: 12px; color: white; background: #14213d; box-shadow: 0 8px 30px #0f172a33; opacity: 0; transform: translateY(10px); pointer-events: none; transition: .2s ease; }
     #toast.show { opacity: 1; transform: translateY(0); }
-    @media (max-width: 980px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+    @media (max-width: 980px) {
+      .kpi-grid, .ds-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .two-col { grid-template-columns: 1fr; }
+    }
     @media (max-width: 720px) {
-      .kpi-grid { grid-template-columns: 1fr; }
-      .room { grid-template-columns: 1fr; }
+      .kpi-grid, .ds-strip, .room { grid-template-columns: 1fr; }
       .tables { grid-template-columns: repeat(2, minmax(110px, 1fr)); }
     }
   </style>
@@ -121,7 +166,7 @@
   <header>
     <div>
       <h1>餐廳訂位後台</h1>
-      <p>依中午時段與晚上時段即時掌握訂位組數、現場入座進度與桌位平面圖</p>
+      <p>即時訂位概況、現場控桌、候補佇列（Queue）、用餐提醒（Min-Heap）、快速查詢（Hash Table）與模擬時鐘</p>
     </div>
     <div class="header-actions">
       <button type="button" id="toggle-conn" class="header-btn">連線設定</button>
@@ -152,6 +197,34 @@
       </form>
     </section>
 
+    <section class="panel clock-panel" aria-label="系統模擬時間控制">
+      <div class="clock-row">
+        <div class="clock-display">
+          <span class="kpi-label">目前系統時間（供 Min-Heap 用餐提醒與候補 10 分鐘保留時限判定）</span>
+          <div class="clock-badge">
+            <span id="clock-value">--</span>
+            <span id="clock-mode-tag" class="clock-tag">真實時間</span>
+          </div>
+        </div>
+        <div class="clock-controls">
+          <label>模擬日期<input id="sim-date" type="date" value="2026-12-24"></label>
+          <label>模擬時間<input id="sim-time" type="time" value="11:00"></label>
+          <button type="button" id="set-sim-clock" class="btn-purple">套用模擬時間</button>
+          <button type="button" id="reset-sim-clock" class="secondary">恢復真實時間</button>
+          <button type="button" id="reset-all-data" class="btn-danger">清空全部測試資料</button>
+        </div>
+      </div>
+      <div class="clock-presets">
+        <span class="preset-label">快捷推進：</span>
+        <button type="button" class="btn-sm secondary sim-advance" data-min="10">+10 分鐘</button>
+        <button type="button" class="btn-sm secondary sim-advance" data-min="30">+30 分鐘</button>
+        <button type="button" class="btn-sm secondary sim-preset" data-date="2026-12-24" data-time="11:00">12/24 11:00（T16）</button>
+        <button type="button" class="btn-sm secondary sim-preset" data-date="2026-12-24" data-time="17:00">12/24 17:00（T17）</button>
+        <button type="button" class="btn-sm secondary sim-preset" data-date="2026-12-24" data-time="17:30">12/24 17:30（T18 / B1）</button>
+        <button type="button" class="btn-sm secondary sim-preset" data-date="2026-12-24" data-time="17:41">12/24 17:41（B2 逾時）</button>
+      </div>
+    </section>
+
     <section class="panel" aria-label="即時訂位狀況總覽">
       <div class="panel-head">
         <h2>即時訂位狀況總覽</h2>
@@ -164,7 +237,7 @@
           <div class="kpi-sub" id="kpi-day-breakdown">載入中…</div>
         </div>
         <div class="kpi-card">
-          <span class="kpi-label">現場入座進度</span>
+          <span class="kpi-label">現場入座與保留進度</span>
           <div class="kpi-value" id="kpi-seated">--</div>
           <div class="kpi-badges" id="kpi-status-badges"></div>
         </div>
@@ -178,6 +251,20 @@
           <div class="kpi-value" id="kpi-next-time">--</div>
           <div class="kpi-sub" id="kpi-next-detail">載入中…</div>
           <div class="upcoming-action" id="kpi-next-action"></div>
+        </div>
+      </div>
+      <div class="ds-strip">
+        <div class="ds-box">
+          <strong>① 候補佇列（FifoQueue）</strong>
+          <span id="ds-queue">等待中 0 位</span>
+        </div>
+        <div class="ds-box">
+          <strong>② 用餐提醒堆積（Min-Heap）</strong>
+          <span id="ds-heap">待發 0 筆（堆頂：無）</span>
+        </div>
+        <div class="ds-box">
+          <strong>③④ 查詢雜湊表（HashTable）</strong>
+          <span id="ds-hash">訂位鍵 0・電話鍵 0・候補鍵 0</span>
         </div>
       </div>
     </section>
@@ -196,49 +283,116 @@
         </div>
         <label>查看日期<input id="date" type="date"></label>
         <label>查看時間<select id="time"></select></label>
+        <button id="jump-1224" type="button" class="secondary">切至 2026/12/24</button>
         <button id="refresh" type="button">更新畫面</button>
         <button id="notifications" type="button" class="secondary">啟用桌面提醒</button>
       </div>
       <div class="hours-bar" aria-label="營業時間資訊">
-        <span id="pill-lunch" class="hours-pill"><strong>中午時段</strong> 11:30–14:30（最晚入座 12:30）</span>
-        <span id="pill-dinner" class="hours-pill"><strong>晚上時段</strong> 17:00–20:00（最晚入座 18:00）</span>
-        <span class="hours-pill">全年無休｜每筆訂位保留 2 小時｜離席或取消立即釋出座位</span>
+        <span id="pill-lunch" class="hours-pill"><strong>中午時段</strong> 11:30–14:30（最晚入座 13:00）</span>
+        <span id="pill-dinner" class="hours-pill"><strong>晚上時段</strong> 17:00–20:00（最晚入座 18:30）</span>
+        <span class="hours-pill">全年無休｜每筆訂位用餐 90 分鐘｜離席或取消立即釋出／遞補候補</span>
       </div>
       <div class="legend">
         <span><i class="swatch" style="background:#2563eb"></i>此時段可訂</span>
         <span><i class="swatch" style="background:#d97706"></i>已訂位（待入座）</span>
+        <span><i class="swatch" style="background:#7c3aed"></i>保留中（候補 10 分鐘確認）</span>
         <span><i class="swatch" style="background:#dc2626"></i>用餐中（已入座）</span>
       </div>
       <div class="room" aria-label="餐廳桌位平面圖">
-        <div class="zone"><h3>4 人桌（共 6 桌）</h3><div id="four-tables" class="tables"></div></div>
-        <div class="zone"><h3>2 人桌（共 6 桌）</h3><div id="two-tables" class="tables"></div></div>
+        <div class="zone">
+          <h3>4 人桌（共 6 桌）<span id="four-count" class="zone-count">0/6</span></h3>
+          <div id="four-tables" class="tables"></div>
+        </div>
+        <div class="zone">
+          <h3>2 人桌（共 6 桌）<span id="two-count" class="zone-count">0/6</span></h3>
+          <div id="two-tables" class="tables"></div>
+        </div>
       </div>
       <p id="floor-summary" class="summary-line">載入中…</p>
     </section>
 
+    <section class="two-col">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>① 候補名單佇列（Queue）與保留中</h2>
+        </div>
+        <p class="notice" style="margin-bottom:10px">依時段與桌型（2 人桌／4 人桌）獨立排隊；取消空出桌位時保留 10 分鐘待確認。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>編號</th><th>狀態／順位</th><th>時段與桌型</th><th>姓名</th><th>電話</th><th>操作</th></tr>
+            </thead>
+            <tbody id="waitlist-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>② 通知紀錄（Min-Heap 提醒與候補推播）</h2>
+        </div>
+        <p class="notice" style="margin-bottom:10px">所有用餐提醒與候補通知都會留存於此（具真實 LINE User ID 者亦會同步推播至 LINE）。</p>
+        <div id="notif-list" class="notif-list">
+          <div class="empty">目前尚無通知紀錄</div>
+        </div>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="panel-head">
-        <h2>當日訂位與入座管理</h2>
+        <h2>當日訂位管理與快速補單／查詢（Hash Table）</h2>
       </div>
-      <p class="notice">依中午時段與晚上時段分開顯示，可直接一鍵切換「報到入座」、「離席」或「取消」並即時同步。</p>
+      <div class="two-col">
+        <div class="sub-card">
+          <h3>後台快速新增訂位（補單／免 LINE 帳號測試）</h3>
+          <form id="quick-book-form" class="quick-form">
+            <label>預設帶入
+              <select id="preset-persona">
+                <option value="">自訂資料</option>
+                <option value="P01">P01 測試01 (0900-000-001)</option>
+                <option value="P02">P02 測試02 (0900-000-002)</option>
+                <option value="P03">P03 測試03 (0900-000-003)</option>
+                <option value="P04">P04 測試04 (0900-000-004)</option>
+                <option value="P05">P05 測試05 (0900-000-005)</option>
+                <option value="P06">P06 測試06 (0900-000-006)</option>
+                <option value="P07">P07 測試07 (0900-000-007)</option>
+                <option value="P08">P08 測試08 (0900-000-008)</option>
+                <option value="P09">P09 測試09 (0900-000-009)</option>
+              </select>
+            </label>
+            <label>姓名<input id="qb-name" type="text" placeholder="測試03" required></label>
+            <label>電話<input id="qb-phone" type="text" placeholder="0900-000-003" required></label>
+            <label>日期<input id="qb-date" type="date" value="2026-12-24" required></label>
+            <label>時間<input id="qb-time" type="time" value="18:00" required></label>
+            <label>人數<input id="qb-guests" type="number" min="1" max="36" value="2" required></label>
+            <button type="submit" id="qb-submit">新增訂位</button>
+          </form>
+        </div>
+
+        <div class="sub-card">
+          <h3>③ 訂位／候補快速查詢（Hash Table O(1)）</h3>
+          <form id="lookup-form" class="quick-form">
+            <label style="flex:2 1 200px">輸入訂位編號、候補編號或電話
+              <input id="lookup-input" type="text" placeholder="例：R0003、W0002、0900-000-001">
+            </label>
+            <button type="submit">查詢</button>
+          </form>
+          <div id="lookup-result" class="lookup-result"></div>
+        </div>
+      </div>
+
+      <p class="notice">依中午時段與晚上時段分開顯示，可直接一鍵切換「報到入座」、「已離席」或「取消（自動觸發提醒作廢與候補保留）」。</p>
       <div class="period-sections">
         <div id="section-lunch" class="period-block">
           <div class="period-header">
             <h3>中午時段（11:30–14:30）</h3>
-            <span id="meta-lunch" class="period-meta">最晚入座 12:30</span>
+            <span id="meta-lunch" class="period-meta">最晚入座 13:00</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>編號</th>
-                  <th>狀態</th>
-                  <th>訂位時間</th>
-                  <th>入座／預計離席</th>
-                  <th>人數</th>
-                  <th>聯絡電話</th>
-                  <th>安排桌位</th>
-                  <th>現場操作</th>
+                  <th>編號</th><th>狀態</th><th>姓名</th><th>訂位時間</th><th>入座／預計離席</th><th>人數</th><th>聯絡電話</th><th>安排桌位</th><th>現場操作</th>
                 </tr>
               </thead>
               <tbody id="reservations-lunch"></tbody>
@@ -249,20 +403,13 @@
         <div id="section-dinner" class="period-block">
           <div class="period-header">
             <h3>晚上時段（17:00–20:00）</h3>
-            <span id="meta-dinner" class="period-meta">最晚入座 18:00</span>
+            <span id="meta-dinner" class="period-meta">最晚入座 18:30</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>編號</th>
-                  <th>狀態</th>
-                  <th>訂位時間</th>
-                  <th>入座／預計離席</th>
-                  <th>人數</th>
-                  <th>聯絡電話</th>
-                  <th>安排桌位</th>
-                  <th>現場操作</th>
+                  <th>編號</th><th>狀態</th><th>姓名</th><th>訂位時間</th><th>入座／預計離席</th><th>人數</th><th>聯絡電話</th><th>安排桌位</th><th>現場操作</th>
                 </tr>
               </thead>
               <tbody id="reservations-dinner"></tbody>
@@ -278,8 +425,8 @@
   <script>
     const bridge = window.RestaurantBridge;
     const PERIODS = {
-      lunch: { label: "中午時段", hours: "11:30–14:30", lastSeating: "12:30", slots: bridge.SERVICE_PERIODS.lunch.slots },
-      dinner: { label: "晚上時段", hours: "17:00–20:00", lastSeating: "18:00", slots: bridge.SERVICE_PERIODS.dinner.slots },
+      lunch: { label: "中午時段", hours: "11:30–14:30", lastSeating: "13:00", slots: bridge.SERVICE_PERIODS.lunch.slots },
+      dinner: { label: "晚上時段", hours: "17:00–20:00", lastSeating: "18:30", slots: bridge.SERVICE_PERIODS.dinner.slots },
     };
 
     const STATUS_LABELS = {
@@ -287,6 +434,30 @@
       seated: "用餐中",
       completed: "已離席",
       cancelled: "已取消",
+      waiting: "排隊候補中",
+      offered: "保留中（等確認）",
+      confirmed: "已遞補成立",
+      expired: "保留已逾時",
+    };
+
+    const KIND_LABELS = {
+      dining_reminder: "Min-Heap 用餐提醒",
+      waitlist_hold: "候補 10 分鐘保留通知",
+      waitlist_confirmed: "候補遞補成立",
+      waitlist_timeout: "候補保留逾時",
+      waitlist_cancelled: "候補保留已放棄",
+    };
+
+    const PERSONAS = {
+      P01: { name: "測試01", phone: "0900-000-001" },
+      P02: { name: "測試02", phone: "0900-000-002" },
+      P03: { name: "測試03", phone: "0900-000-003" },
+      P04: { name: "測試04", phone: "0900-000-004" },
+      P05: { name: "測試05", phone: "0900-000-005" },
+      P06: { name: "測試06", phone: "0900-000-006" },
+      P07: { name: "測試07", phone: "0900-000-007" },
+      P08: { name: "測試08", phone: "0900-000-008" },
+      P09: { name: "測試09", phone: "0900-000-009" },
     };
 
     const dateInput = document.querySelector("#date");
@@ -340,7 +511,7 @@
         connDesc.innerHTML = `<strong>模式：遠端後端連線</strong>（<code>${escapeHtml(cfg.url)}</code>）`;
       } else {
         connBar.style.display = "grid";
-        connDesc.innerHTML = "<strong>模式：GitHub Pages 獨立展示模式</strong>（資料存於目前瀏覽器，可與「對話測試模擬器」跨分頁即時互動；也可設定遠端後端網址連接真實 LINE 訂位）";
+        connDesc.innerHTML = "<strong>模式：GitHub Pages 獨立展示模式</strong>（資料存於瀏覽器，也可設定遠端後端網址連接真實 LINE 訂位）";
       }
     }
 
@@ -387,16 +558,44 @@
       loadData().catch((error) => showToast(error.message));
     }
 
-    async function changeStatus(id, status, button) {
+    async function changeStatus(item, status, button) {
       if (button) button.disabled = true;
       try {
-        await bridge.patchStatus(id, status);
-        showToast(`訂位 #${id} 已更新為「${STATUS_LABELS[status] ?? status}」。`);
+        const res = await bridge.patchStatus(item.id, status);
+        let msg = `訂位 ${item.code || `#${item.id}`} 已更新為「${STATUS_LABELS[status] ?? status}」。`;
+        if (res.offered) msg += ` 已保留給候補 ${res.offered.guestName}（${res.offered.code}）。`;
+        showToast(msg);
         await loadData();
       } catch (error) {
         showToast(error.message);
       } finally {
         if (button) button.disabled = false;
+      }
+    }
+
+    async function doWaitlistAction(code, action, button) {
+      if (button) button.disabled = true;
+      try {
+        await bridge.waitlistAction(code, action);
+        const label = action === "confirm" ? "已確認保留並成立訂位" : (action === "decline" ? "已放棄保留" : "已取消候補");
+        showToast(`${code}：${label}`);
+        await loadData();
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    }
+
+    function renderClock(clock) {
+      if (!clock) return;
+      document.querySelector("#clock-value").textContent = clock.label;
+      const tag = document.querySelector("#clock-mode-tag");
+      tag.textContent = clock.isSimulated ? "模擬時間中" : "真實系統時間";
+      tag.classList.toggle("sim", Boolean(clock.isSimulated));
+      if (clock.isSimulated) {
+        document.querySelector("#sim-date").value = clock.date;
+        document.querySelector("#sim-time").value = clock.time;
       }
     }
 
@@ -414,9 +613,12 @@
 
       document.querySelector("#kpi-seated").textContent = `用餐中 ${periodSum.seatedGroups} 組（${periodSum.seatedGuests} 位）`;
       const badges = [
-        `<span class="mini-badge reserved">待入座 ${periodSum.reservedGroups} 組（${periodSum.reservedGuests} 位）</span>`,
+        `<span class="mini-badge reserved">待入座 ${periodSum.reservedGroups} 組</span>`,
         `<span class="mini-badge completed">已離席 ${periodSum.completedGroups} 組</span>`,
       ];
+      if (tableSum.heldTables > 0) {
+        badges.push(`<span class="mini-badge held">候補保留中 ${tableSum.heldTables} 桌</span>`);
+      }
       if (periodSum.cancelledGroups > 0) {
         badges.push(`<span class="mini-badge cancelled">已取消 ${periodSum.cancelledGroups} 組</span>`);
       }
@@ -424,7 +626,7 @@
 
       document.querySelector("#kpi-tables").textContent = `可訂 ${tableSum.availableTables} / ${tableSum.totalTables} 桌`;
       document.querySelector("#kpi-seats").textContent =
-        `剩餘可容納 ${tableSum.availableSeats} 位｜用餐中 ${tableSum.seatedTables} 桌・待入座 ${tableSum.reservedTables} 桌`;
+        `2 人桌 ${tableSum.twoOccupied}/${tableSum.twoTotal}・4 人桌 ${tableSum.fourOccupied}/${tableSum.fourTotal}｜剩餘 ${tableSum.availableSeats} 位`;
 
       const next = data.summary.nextUpcoming;
       const nextActionHost = document.querySelector("#kpi-next-action");
@@ -436,55 +638,173 @@
         const nextPeriodLabel = PERIODS[next.period]?.label ?? "";
         document.querySelector("#kpi-next-time").textContent = `${next.time}・${next.guestCount} 位`;
         document.querySelector("#kpi-next-detail").textContent =
-          `#${next.id}（${nextPeriodLabel}）｜${next.tables.map(tableName).join("、")}｜${next.phone}`;
+          `${next.code}（${next.guestName}・${nextPeriodLabel}）｜${next.tables.map(tableName).join("、")}`;
         const seatBtn = document.createElement("button");
         seatBtn.type = "button";
         seatBtn.className = "btn-sm btn-seat";
-        seatBtn.textContent = `一鍵報到入座（#${next.id}）`;
-        seatBtn.addEventListener("click", () => changeStatus(next.id, "seated", seatBtn));
+        seatBtn.textContent = `一鍵報到入座（${next.code}）`;
+        seatBtn.addEventListener("click", () => changeStatus(next, "seated", seatBtn));
         nextActionHost.append(seatBtn);
       }
 
+      if (data.structures) {
+        const ds = data.structures;
+        document.querySelector("#ds-queue").textContent =
+          `排隊中 ${ds.queueCount} 位` + (ds.queueBuckets?.length ? `（${ds.queueBuckets.map((b) => `${b.key}:${b.count}`).join("、")}）` : "");
+        document.querySelector("#ds-heap").textContent =
+          `待發提醒 ${ds.reminderPendingCount} 筆` + (ds.nextReminder ? `（堆頂：${ds.nextReminder.reservationCode} @ ${ds.nextReminder.triggerTimeLabel}）` : "（堆頂：無）");
+        document.querySelector("#ds-hash").textContent =
+          `訂位鍵 ${ds.bookingHashSize}・電話鍵 ${ds.phoneHashSize}・候補鍵 ${ds.waitlistHashSize}`;
+      }
+
       document.querySelector("#meta-lunch").textContent =
-        `最晚入座 12:30｜待入座 ${lunchSum.reservedGroups} 組・用餐中 ${lunchSum.seatedGroups} 組・已離席 ${lunchSum.completedGroups} 組`;
+        `最晚入座 13:00｜待入座 ${lunchSum.reservedGroups} 組・用餐中 ${lunchSum.seatedGroups} 組・已離席 ${lunchSum.completedGroups} 組`;
       document.querySelector("#meta-dinner").textContent =
-        `最晚入座 18:00｜待入座 ${dinnerSum.reservedGroups} 組・用餐中 ${dinnerSum.seatedGroups} 組・已離席 ${dinnerSum.completedGroups} 組`;
+        `最晚入座 18:30｜待入座 ${dinnerSum.reservedGroups} 組・用餐中 ${dinnerSum.seatedGroups} 組・已離席 ${dinnerSum.completedGroups} 組`;
     }
 
-    function renderTables(tables) {
+    function renderTables(data) {
+      const tables = data.tables;
+      const sum = data.summary.tables;
+      const fourCount = document.querySelector("#four-count");
+      const twoCount = document.querySelector("#two-count");
+      fourCount.textContent = `已佔用 ${sum.fourOccupied} / ${sum.fourTotal}`;
+      fourCount.classList.toggle("full", sum.fourOccupied >= sum.fourTotal);
+      twoCount.textContent = `已佔用 ${sum.twoOccupied} / ${sum.twoTotal}`;
+      twoCount.classList.toggle("full", sum.twoOccupied >= sum.twoTotal);
+
       for (const capacity of [4, 2]) {
         const host = document.querySelector(capacity === 4 ? "#four-tables" : "#two-tables");
         host.replaceChildren();
         for (const table of tables.filter((item) => item.capacity === capacity)) {
           const card = document.createElement("div");
-          const stateClass = table.state === "seated" ? " seated" : (table.state === "reserved" ? " reserved" : "");
+          const stateClass = table.state === "seated" ? " seated" : (table.state === "held" ? " held" : (table.state === "reserved" ? " reserved" : ""));
           card.className = `table-card${stateClass}`;
 
-          if (!table.reservation) {
-            card.innerHTML = `${escapeHtml(tableName(table.id))}<small>可訂位</small>`;
-          } else {
+          if (table.state === "held" && table.hold) {
+            const h = table.hold;
+            card.innerHTML = `${escapeHtml(tableName(table.id))}<small>保留給 ${escapeHtml(h.guestName)}（${escapeHtml(h.code)}）</small><small>${escapeHtml(h.time)}｜${escapeHtml(h.holdExpiresTime)} 前確認</small>`;
+            const actions = document.createElement("div");
+            actions.className = "card-actions";
+            const okBtn = document.createElement("button");
+            okBtn.type = "button";
+            okBtn.className = "card-action";
+            okBtn.textContent = "確認保留";
+            okBtn.addEventListener("click", () => doWaitlistAction(h.code, "confirm", okBtn));
+            const noBtn = document.createElement("button");
+            noBtn.type = "button";
+            noBtn.className = "card-action";
+            noBtn.textContent = "放棄";
+            noBtn.addEventListener("click", () => doWaitlistAction(h.code, "decline", noBtn));
+            actions.append(okBtn, noBtn);
+            card.append(actions);
+          } else if (table.reservation) {
             const res = table.reservation;
             const statusText = res.status === "seated" ? "用餐中" : "待入座";
-            const timeLine = res.status === "seated"
-              ? `預計 ${res.expectedEndTime} 離席`
-              : `${res.time} 訂位`;
-            card.innerHTML = `${escapeHtml(tableName(table.id))}<small>#${escapeHtml(res.id)}｜${escapeHtml(statusText)}｜${escapeHtml(res.guestCount)} 位</small><small>${escapeHtml(timeLine)}</small>`;
+            const timeLine = res.status === "seated" ? `預計 ${res.expectedEndTime} 離席` : `${res.time}–${res.endTime}`;
+            card.innerHTML = `${escapeHtml(tableName(table.id))}<small>${escapeHtml(res.code)}｜${escapeHtml(res.guestName)}（${escapeHtml(res.guestCount)}位）</small><small>${escapeHtml(statusText)}｜${escapeHtml(timeLine)}</small>`;
 
+            const actions = document.createElement("div");
+            actions.className = "card-actions";
             const actionBtn = document.createElement("button");
             actionBtn.type = "button";
             actionBtn.className = "card-action";
             if (res.status === "reserved") {
               actionBtn.textContent = "報到入座";
-              actionBtn.addEventListener("click", () => changeStatus(res.id, "seated", actionBtn));
+              actionBtn.addEventListener("click", () => changeStatus(res, "seated", actionBtn));
             } else {
               actionBtn.textContent = "結帳離席";
-              actionBtn.addEventListener("click", () => changeStatus(res.id, "completed", actionBtn));
+              actionBtn.addEventListener("click", () => changeStatus(res, "completed", actionBtn));
             }
-            card.append(actionBtn);
+            actions.append(actionBtn);
+            card.append(actions);
+          } else {
+            card.innerHTML = `${escapeHtml(tableName(table.id))}<small>可訂位</small>`;
           }
 
           host.append(card);
         }
+      }
+    }
+
+    function renderWaitlist(waitlist) {
+      const tbody = document.querySelector("#waitlist-body");
+      tbody.replaceChildren();
+      if (!waitlist || waitlist.length === 0) {
+        tbody.innerHTML = '<tr><td class="empty" colspan="6">這一天目前沒有候補紀錄</td></tr>';
+        return;
+      }
+
+      for (const item of waitlist) {
+        const tr = document.createElement("tr");
+        if (item.status === "cancelled" || item.status === "expired" || item.status === "confirmed") {
+          tr.className = "muted";
+        }
+        const statusDesc = item.status === "waiting" && item.position
+          ? `第 ${item.position} 位候補`
+          : item.status === "offered"
+            ? `保留 ${tableName(item.holdTableId)} 至 ${item.holdExpiresTime}`
+            : (STATUS_LABELS[item.status] ?? item.status);
+
+        tr.innerHTML = [
+          `<td><strong>${escapeHtml(item.code)}</strong></td>`,
+          `<td><span class="status-tag ${escapeHtml(item.status)}">${escapeHtml(statusDesc)}</span></td>`,
+          `<td>${escapeHtml(item.time)}｜${escapeHtml(item.tableCapacity)} 人桌（${escapeHtml(item.guestCount)} 位）</td>`,
+          `<td>${escapeHtml(item.guestName)}</td>`,
+          `<td>${escapeHtml(item.phone)}</td>`,
+        ].join("");
+
+        const td = document.createElement("td");
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+        if (item.status === "offered") {
+          const ok = document.createElement("button");
+          ok.type = "button";
+          ok.className = "btn-sm btn-seat";
+          ok.textContent = "確認保留";
+          ok.addEventListener("click", () => doWaitlistAction(item.code, "confirm", ok));
+          const no = document.createElement("button");
+          no.type = "button";
+          no.className = "btn-sm btn-cancel";
+          no.textContent = "放棄";
+          no.addEventListener("click", () => doWaitlistAction(item.code, "decline", no));
+          actions.append(ok, no);
+        } else if (item.status === "waiting") {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.className = "btn-sm btn-cancel";
+          cancel.textContent = "取消候補";
+          cancel.addEventListener("click", () => doWaitlistAction(item.code, "cancel", cancel));
+          actions.append(cancel);
+        } else {
+          actions.textContent = "—";
+        }
+        td.append(actions);
+        tr.append(td);
+        tbody.append(tr);
+      }
+    }
+
+    function renderNotifications(notifications) {
+      const host = document.querySelector("#notif-list");
+      host.replaceChildren();
+      if (!notifications || notifications.length === 0) {
+        host.innerHTML = '<div class="empty">目前尚無通知紀錄</div>';
+        return;
+      }
+
+      for (const n of notifications) {
+        const card = document.createElement("div");
+        card.className = "notif-item";
+        const deliveryLabel = n.deliveryStatus === "line_pushed" ? "已推播 LINE ＋ 網頁紀錄" : "網頁通知紀錄";
+        card.innerHTML = `
+          <div class="notif-head">
+            <span><span class="notif-kind ${escapeHtml(n.kind)}">${escapeHtml(KIND_LABELS[n.kind] ?? n.kind)}</span> ${escapeHtml(n.targetCode)}（${escapeHtml(n.guestName || "顧客")}）</span>
+            <span>${escapeHtml(n.eventTime)}｜${escapeHtml(deliveryLabel)}</span>
+          </div>
+          <div>${escapeHtml(n.message)}</div>
+        `;
+        host.append(card);
       }
     }
 
@@ -497,7 +817,7 @@
         btn.type = "button";
         btn.className = `btn-sm ${cls}`;
         btn.textContent = label;
-        btn.addEventListener("click", () => changeStatus(item.id, nextStatus, btn));
+        btn.addEventListener("click", () => changeStatus(item, nextStatus, btn));
         wrap.append(btn);
       };
 
@@ -518,7 +838,7 @@
       const tbody = document.querySelector(tbodyId);
       tbody.replaceChildren();
       if (reservations.length === 0) {
-        tbody.innerHTML = `<tr><td class="empty" colspan="8">${escapeHtml(periodLabel)}目前沒有訂位</td></tr>`;
+        tbody.innerHTML = `<tr><td class="empty" colspan="9">${escapeHtml(periodLabel)}目前沒有訂位</td></tr>`;
         return;
       }
 
@@ -537,8 +857,9 @@
               : `${item.time}–${item.endTime}（尚未報到）`;
 
         tr.innerHTML = [
-          `<td>#${escapeHtml(item.id)}</td>`,
+          `<td><strong>${escapeHtml(item.code)}</strong></td>`,
           `<td><span class="status-tag ${escapeHtml(item.status)}">${escapeHtml(STATUS_LABELS[item.status] ?? item.status)}</span></td>`,
+          `<td>${escapeHtml(item.guestName)}</td>`,
           `<td>${escapeHtml(item.time)}</td>`,
           `<td>${escapeHtml(seatingInfo)}</td>`,
           `<td>${escapeHtml(item.guestCount)} 位</td>`,
@@ -561,8 +882,11 @@
         time: timeSelect.value || "all",
       });
 
+      renderClock(data.clock);
       renderOverview(data);
-      renderTables(data.tables);
+      renderTables(data);
+      renderWaitlist(data.waitlist);
+      renderNotifications(data.notifications);
       renderPeriodTable("#reservations-lunch", data.periods.lunch.reservations, "中午時段");
       renderPeriodTable("#reservations-dinner", data.periods.dinner.reservations, "晚上時段");
 
@@ -572,7 +896,7 @@
         ? `${periodInfo.label}（${periodInfo.hours}）`
         : `${periodInfo.label} ${data.time}`;
       document.querySelector("#floor-summary").textContent =
-        `${data.date} ${scopeLabel}｜用餐中 ${tableSum.seatedTables} 桌、待入座 ${tableSum.reservedTables} 桌、可訂 ${tableSum.availableTables} 桌（剩餘 ${tableSum.availableSeats} 個座位）。`;
+        `${data.date} ${scopeLabel}｜2 人桌 ${tableSum.twoOccupied}/${tableSum.twoTotal}、4 人桌 ${tableSum.fourOccupied}/${tableSum.fourTotal}（保留中 ${tableSum.heldTables} 桌、可訂 ${tableSum.availableTables} 桌，剩餘 ${tableSum.availableSeats} 個座位）。`;
     }
 
     function connectLive() {
@@ -586,26 +910,29 @@
         },
         onReservationCreated: (reservation) => {
           const periodLabel = PERIODS[reservation.period]?.label ?? "";
-          const prefix = periodLabel ? `（${periodLabel}）` : "";
-          const message = `新訂位${prefix}：${reservation.date} ${reservation.time}，${reservation.guestCount} 位`;
+          const codeLabel = reservation.code ? `${reservation.code} ` : "";
+          const message = `新訂位（${periodLabel}）：${codeLabel}${reservation.date} ${reservation.time}，${reservation.guestCount} 位`;
           showToast(message);
           if ("Notification" in window && Notification.permission === "granted") {
             new Notification("收到新訂位", { body: message });
           }
           loadData().catch((error) => showToast(error.message));
         },
-        onReservationUpdated: () => {
+        onReservationUpdated: () => loadData().catch((error) => showToast(error.message)),
+        onNotificationCreated: (notif) => {
+          showToast(notif.message);
           loadData().catch((error) => showToast(error.message));
         },
+        onClockUpdated: () => loadData().catch((error) => showToast(error.message)),
         onError: () => {
           liveStatus.classList.remove("demo");
           liveStatus.classList.add("offline");
           liveStatus.innerHTML = '<i class="live-dot"></i>重新連線中…';
-          showToast("即時連線中斷，系統將自動重新連線。");
         },
       });
     }
 
+    // Event bindings
     function toggleConnForm() {
       connForm.classList.toggle("open");
       updateConnectionUI();
@@ -616,7 +943,7 @@
     demoSeedBtn.addEventListener("click", () => {
       bridge.seedDemoData();
       dateInput.value = bridge.localToday();
-      showToast("已重置今日示範訂位資料（午、晚各 1 組）。");
+      showToast("已重置今日示範訂位資料。");
       loadData().catch((error) => showToast(error.message));
     });
     demoClearBtn.addEventListener("click", () => {
@@ -652,18 +979,128 @@
       updateConnectionUI();
       connectLive();
       loadData().catch((error) => showToast(error.message));
-      showToast(bridge.isStaticHost() ? "已切換回 GitHub Pages 獨立模式。" : "已切回同源伺服器模式。");
     });
 
+    // Simulated Clock Handlers
+    async function applyClock(payload) {
+      try {
+        const res = await bridge.updateClock(payload);
+        renderClock(res.clock);
+        const count = res.notifications?.length ?? 0;
+        showToast(`系統時間：${res.clock.label}${count ? `（觸發 ${count} 筆通知）` : ""}`);
+        await loadData();
+      } catch (error) {
+        showToast(error.message);
+      }
+    }
+
+    document.querySelector("#set-sim-clock").addEventListener("click", () => {
+      applyClock({
+        action: "set",
+        date: document.querySelector("#sim-date").value,
+        time: document.querySelector("#sim-time").value,
+      });
+    });
+    document.querySelector("#reset-sim-clock").addEventListener("click", () => applyClock({ action: "reset" }));
+    for (const btn of document.querySelectorAll(".sim-advance")) {
+      btn.addEventListener("click", () => applyClock({ action: "advance", minutes: Number(btn.dataset.min) }));
+    }
+    for (const btn of document.querySelectorAll(".sim-preset")) {
+      btn.addEventListener("click", () => applyClock({ action: "set", date: btn.dataset.date, time: btn.dataset.time }));
+    }
+
+    document.querySelector("#reset-all-data").addEventListener("click", async () => {
+      if (!window.confirm("確定要清空所有訂位、候補、通知紀錄並重設編號與模擬時間嗎？")) return;
+      try {
+        await bridge.resetAllData();
+        showToast("已清空所有測試資料，可從 T01 開始測試！");
+        await loadData();
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+
+    // Quick admin booking (for T04 backfill)
+    document.querySelector("#preset-persona").addEventListener("change", (e) => {
+      const p = PERSONAS[e.target.value];
+      if (p) {
+        document.querySelector("#qb-name").value = p.name;
+        document.querySelector("#qb-phone").value = p.phone;
+      }
+    });
+
+    document.querySelector("#quick-book-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = document.querySelector("#qb-submit");
+      btn.disabled = true;
+      try {
+        const payload = {
+          guestName: document.querySelector("#qb-name").value.trim(),
+          phone: document.querySelector("#qb-phone").value.trim(),
+          date: document.querySelector("#qb-date").value,
+          time: document.querySelector("#qb-time").value,
+          guestCount: Number(document.querySelector("#qb-guests").value),
+          joinWaitlistOnFull: true,
+        };
+        const res = await bridge.createAdminBooking(payload);
+        if (res.reservation) {
+          showToast(`已新增訂位 ${res.reservation.code}（${res.reservation.guestName}，${res.reservation.tables.map(tableName).join("、")}）`);
+        } else if (res.waitlist) {
+          showToast(`桌位客滿，已登記候補 ${res.waitlist.code}（第 ${res.position} 位）`);
+        }
+        dateInput.value = payload.date;
+        setPeriod(Number(payload.time.split(":")[0]) < 15 ? "lunch" : "dinner");
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Hash Table Lookup Form
+    document.querySelector("#lookup-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = document.querySelector("#lookup-input").value.trim();
+      const out = document.querySelector("#lookup-result");
+      if (!q) return;
+      try {
+        const res = await bridge.lookupQuery(q);
+        out.classList.add("show");
+        if (res.type === "code_reservation") {
+          out.textContent = res.reservation
+            ? `${res.reservation.code}｜${res.reservation.guestName}｜${res.reservation.date} ${res.reservation.time}｜${res.reservation.guestCount} 位｜${res.reservation.tables.map(tableName).join("、")}｜${STATUS_LABELS[res.reservation.status] ?? res.reservation.status}`
+            : `查無訂位編號 ${res.code}`;
+        } else if (res.type === "code_waitlist") {
+          out.textContent = res.waitlist
+            ? `${res.waitlist.code}｜${res.waitlist.guestName}｜${res.waitlist.date} ${res.waitlist.time}｜${res.waitlist.position ? `第 ${res.waitlist.position} 位候補` : (STATUS_LABELS[res.waitlist.status] ?? res.waitlist.status)}`
+            : `查無候補編號 ${res.code}`;
+        } else if (res.type === "phone") {
+          const lines = [
+            ...res.reservations.map((r) => `訂位 ${r.code}｜${r.date} ${r.time}｜${r.guestCount} 位｜${r.tables.map(tableName).join("、")}｜${STATUS_LABELS[r.status] ?? r.status}`),
+            ...res.waitlists.map((w) => `候補 ${w.code}｜${w.date} ${w.time}｜${w.position ? `第 ${w.position} 位` : (STATUS_LABELS[w.status] ?? w.status)}`),
+          ];
+          out.textContent = lines.length ? lines.join("\n") : `查無電話 ${res.phone} 的任何紀錄`;
+        } else {
+          out.textContent = `查無「${q}」相關紀錄`;
+        }
+      } catch (error) {
+        showToast(error.message);
+      }
+    });
+
+    document.querySelector("#jump-1224").addEventListener("click", () => {
+      dateInput.value = "2026-12-24";
+      setPeriod("dinner");
+    });
     document.querySelector("#tab-lunch").addEventListener("click", () => setPeriod("lunch"));
     document.querySelector("#tab-dinner").addEventListener("click", () => setPeriod("dinner"));
     document.querySelector("#refresh").addEventListener("click", () => loadData().catch((error) => showToast(error.message)));
     dateInput.addEventListener("change", () => loadData().catch((error) => showToast(error.message)));
     timeSelect.addEventListener("change", () => loadData().catch((error) => showToast(error.message)));
     document.querySelector("#notifications").addEventListener("click", async () => {
-      if (!("Notification" in window)) return showToast("此瀏覽器不支援桌面通知；頁面內仍會顯示提醒。");
+      if (!("Notification" in window)) return showToast("此瀏覽器不支援桌面通知。");
       const permission = await Notification.requestPermission();
-      showToast(permission === "granted" ? "已啟用桌面提醒。" : "未授權桌面通知；頁面內仍會顯示提醒。");
+      showToast(permission === "granted" ? "已啟用桌面提醒。" : "未授權桌面通知。");
     });
 
     dateInput.value = bridge.localToday();

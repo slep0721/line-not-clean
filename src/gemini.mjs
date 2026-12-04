@@ -9,7 +9,19 @@ const responseSchema = {
   properties: {
     intent: {
       type: "STRING",
-      enum: ["booking", "confirm", "select_plan", "cancel", "help", "inquiry", "other"],
+      enum: [
+        "booking",
+        "confirm",
+        "decline",
+        "select_plan",
+        "lookup",
+        "cancel_booking",
+        "cancel_flow",
+        "set_time",
+        "help",
+        "inquiry",
+        "other",
+      ],
       description: "使用者本則訊息的主要意圖",
     },
     date: {
@@ -36,9 +48,21 @@ const responseSchema = {
       type: "INTEGER",
       description: "本則訊息提及的用餐總人數（含大人小孩合計，如四大一小為 5）；若未提及請回傳 0",
     },
+    guestName: {
+      type: "STRING",
+      description: "顧客姓名或代號（如 林先生、測試01、P01）；若未提及請回傳空字串",
+    },
     phone: {
       type: "STRING",
       description: "本則訊息提及的聯絡電話；若未提及請回傳空字串",
+    },
+    lookupTarget: {
+      type: "STRING",
+      description: "若 intent 為 lookup / cancel_booking / confirm / decline 且提及特定編號（如 R0012、W0002）或電話（如 0900-000-001），請填入該目標；否則填空字串",
+    },
+    simDateTime: {
+      type: "STRING",
+      description: "若 intent 為 set_time，填入目標模擬時間 'YYYY-MM-DD HH:MM' 或 'HH:MM' 或 'RESET'；否則填空字串",
     },
     planChoice: {
       type: "STRING",
@@ -58,7 +82,10 @@ const responseSchema = {
     "timeAmbiguous",
     "timeInvalid",
     "guestCount",
+    "guestName",
     "phone",
+    "lookupTarget",
+    "simDateTime",
     "planChoice",
     "reply",
   ],
@@ -86,7 +113,7 @@ function buildSystemInstruction({ todayDate, nowTime, restaurantInfo }) {
   const calendar = buildCalendarReference(todayDate);
   return [
     "你是台灣餐廳的 LINE 訂位語意理解助理，請將顧客訊息解析成嚴格符合 schema 的 JSON。",
-    `目前台灣時間：${todayDate} ${nowTime}。`,
+    `目前系統時間：${todayDate} ${nowTime}。`,
     `未來 14 天日期對照表（週一為一週開始）：${calendar}。`,
     "店家固定資訊（僅能根據以下事實回答，不可捏造菜單、價格、停車、包廂或寵物規定）：",
     restaurantInfo,
@@ -96,24 +123,36 @@ function buildSystemInstruction({ todayDate, nowTime, restaurantInfo }) {
     "2. 相對日期（如明天、後天、這週六、下週五、下禮拜三）請對照日期表轉成 YYYY-MM-DD。",
     "3. 時間轉成 24 小時制 HH:MM。例如「中午12點」「午餐12點半」-> 12:00 / 12:30；「晚上6點」「晚餐六點半」-> 18:00 / 18:30。",
     "   若顧客只講「6點」「7點半」且未明示早/中/晚/午餐/晚餐，請將 time 設為空字串並設 timeAmbiguous = true。",
-    "4. 人數請加總大人小孩（如「四大一小」= 5，「一家三口」= 3，「我們兩個人」= 2）。切勿把『4人桌』『2小時』『6張桌』等店家規則數字誤當成 guestCount。",
-    "5. 當系統正在等待確認（awaitingConfirmation = true）：",
-    "   - 顧客同意訂位（如「好」「確認」「沒問題幫我訂」「OK」）-> intent = 'confirm'。",
-    "   - 若有拆桌方案 A/B，顧客選第一個/A/對應桌型 -> intent = 'select_plan', planChoice = 'A'；選第二個/B/對應桌型 -> intent = 'select_plan', planChoice = 'B'；未選擇方案則 planChoice = 'NONE'。",
-    "   - 若顧客要改日期、時間、人數或電話 -> intent = 'booking' 並填入欲修改的新欄位。",
-    "6. 顧客放棄或取消流程（如「取消」「不訂了」「算了」）-> intent = 'cancel'。",
-    "7. 顧客單純打招呼或詢問營業資訊 -> intent = 'inquiry' 或 'other'，並在 reply 用親切簡短的繁體中文回覆，同時引導提供訂位資訊。",
-    "8. reply 絕不可承諾某時段有座位、不可自行計算桌位，也不可宣稱已完成訂位（這些由後端系統處理）。",
+    "4. 人數請加總大人小孩（如「四大一小」= 5）。切勿把『4人桌』『2人桌』『90分鐘』『6張桌』等店家規則數字誤當成 guestCount。",
+    "5. 意圖分類：",
+    "   - 查詢訂位或候補順位（如「查詢 R0012」「查 0900-000-001」「幫我看 W0001 排第幾位」）-> intent = 'lookup', lookupTarget = 編號或電話。",
+    "   - 取消特定訂位或候補（如「取消 R0012」「我要退訂 W0001」）-> intent = 'cancel_booking', lookupTarget = R0012 或 W0001。",
+    "   - 詢問或等待確認狀態時：回覆「確認」「好」「我要候補」-> intent = 'confirm'；回覆「放棄」「不要」「取消」-> intent = 'decline'（若未等待確認且說「不訂了」「取消」-> intent = 'cancel_flow'）。",
+    "   - 設定模擬時間（如「設定時間 2026-12-24 11:00」）-> intent = 'set_time', simDateTime = '2026-12-24 11:00'。",
+    "   - 若有拆桌方案 A/B，選第一個/A -> intent = 'select_plan', planChoice = 'A'；選第二個/B -> intent = 'select_plan', planChoice = 'B'；未選則 planChoice = 'NONE'。",
+    "6. 顧客單純打招呼或詢問營業資訊 -> intent = 'inquiry' 或 'other'，並在 reply 用親切簡短的繁體中文回覆。",
+    "7. reply 絕不可承諾某時段有座位、不可自行計算桌位，也不可宣稱已完成訂位（這些由後端系統處理）。",
   ].join("\n");
 }
 
-function buildUserPayload({ message, draft, awaitingConfirmation, planDescriptions, recentMessages }) {
+function buildUserPayload({
+  message,
+  draft,
+  awaitingConfirmation,
+  pendingKind,
+  hasActiveHold,
+  planDescriptions,
+  recentMessages,
+}) {
   const context = {
     awaitingConfirmation,
+    pendingKind,
+    hasActiveHold,
     currentDraft: {
       date: draft.date || null,
       time: draft.time || null,
       guestCount: draft.guestCount ?? null,
+      guestName: draft.guestName || null,
       phone: draft.phone || null,
     },
     availablePlanOptions: planDescriptions,
@@ -183,7 +222,6 @@ function selectModelOrder(models) {
 
   if (ready.length > 0) return ready;
 
-  // If every model is currently in cooldown, probe the one whose cooldown expires earliest once.
   cooling.sort((left, right) => left.until - right.until);
   return cooling.length > 0 ? [cooling[0].model] : [];
 }
@@ -194,7 +232,19 @@ function markCooldown(model, multiplier = 1) {
 
 function sanitizeAnalysis(parsed) {
   if (!parsed || typeof parsed !== "object") return null;
-  const validIntents = new Set(["booking", "confirm", "select_plan", "cancel", "help", "inquiry", "other"]);
+  const validIntents = new Set([
+    "booking",
+    "confirm",
+    "decline",
+    "select_plan",
+    "lookup",
+    "cancel_booking",
+    "cancel_flow",
+    "set_time",
+    "help",
+    "inquiry",
+    "other",
+  ]);
   const intent = validIntents.has(parsed.intent) ? parsed.intent : "other";
   const guestCount = Number.isInteger(parsed.guestCount) && parsed.guestCount > 0 ? parsed.guestCount : null;
   const planChoice = parsed.planChoice === "A" || parsed.planChoice === "B" ? parsed.planChoice : "";
@@ -207,7 +257,10 @@ function sanitizeAnalysis(parsed) {
     timeAmbiguous: Boolean(parsed.timeAmbiguous),
     timeInvalid: Boolean(parsed.timeInvalid),
     guestCount,
+    guestName: typeof parsed.guestName === "string" ? parsed.guestName.trim() : "",
     phone: typeof parsed.phone === "string" ? parsed.phone.trim() : "",
+    lookupTarget: typeof parsed.lookupTarget === "string" ? parsed.lookupTarget.trim() : "",
+    simDateTime: typeof parsed.simDateTime === "string" ? parsed.simDateTime.trim() : "",
     planChoice,
     reply: typeof parsed.reply === "string" ? parsed.reply.trim() : "",
   };
@@ -270,6 +323,8 @@ export async function analyzeReservationMessage({
   message,
   draft,
   awaitingConfirmation,
+  pendingKind = "",
+  hasActiveHold = false,
   planDescriptions,
   recentMessages,
   todayDate,
@@ -283,6 +338,8 @@ export async function analyzeReservationMessage({
     message,
     draft,
     awaitingConfirmation,
+    pendingKind,
+    hasActiveHold,
     planDescriptions,
     recentMessages,
   });

@@ -8,18 +8,18 @@
     :root { color-scheme: light; font-family: "Segoe UI", "Noto Sans TC", sans-serif; color: #172033; background: #e8eef7; }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
-    header { padding: 16px clamp(16px, 4vw, 36px); background: #14213d; color: white; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    header { padding: 14px clamp(16px, 4vw, 36px); background: #14213d; color: white; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
     header h1 { margin: 0 0 3px; font-size: 20px; }
     header p { margin: 0; color: #cbd5e1; font-size: 13px; }
     .top-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .nav-btn { display: inline-flex; align-items: center; min-height: 36px; padding: 6px 12px; border-radius: 8px; border: 1px solid #475569; background: #1e293b; color: white; font-size: 13px; font-weight: 650; text-decoration: none; cursor: pointer; font-family: inherit; }
     .nav-btn:hover { background: #334155; }
 
-    .container { width: min(860px, calc(100% - 24px)); margin: 18px auto 24px; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; min-height: 0; }
+    .container { width: min(920px, calc(100% - 24px)); margin: 16px auto 22px; display: grid; grid-template-rows: auto 1fr auto; gap: 12px; min-height: 0; }
     .status-bar { padding: 10px 14px; border-radius: 12px; background: white; border: 1px solid #d6dfeb; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; color: #334155; }
     .status-bar code { padding: 2px 6px; border-radius: 6px; background: #f1f5f9; color: #0f172a; font-size: 12px; }
 
-    .chat-box { background: #7494c0; border-radius: 16px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 400px; max-height: calc(100vh - 290px); box-shadow: inset 0 2px 8px #0f172a1f; }
+    .chat-box { background: #7494c0; border-radius: 16px; padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-height: 380px; max-height: calc(100vh - 305px); box-shadow: inset 0 2px 8px #0f172a1f; }
     .msg-row { display: flex; flex-direction: column; max-width: 82%; gap: 4px; }
     .msg-row.user { align-self: flex-end; align-items: flex-end; }
     .msg-row.bot { align-self: flex-start; align-items: flex-start; }
@@ -43,7 +43,7 @@
   <header>
     <div>
       <h1>LINE 訂位對話測試模擬器</h1>
-      <p>測試自然語言訂位並即時同步業主後台（支援本機／遠端後端與 GitHub Pages 獨立模式）</p>
+      <p>測試訂位、候補排隊、Min-Heap 用餐提醒、Hash Table 查詢取消與 10 分鐘保留確認</p>
     </div>
     <div class="top-actions">
       <button type="button" id="new-user" class="nav-btn">切換新顧客對話</button>
@@ -54,22 +54,29 @@
   <main class="container">
     <div class="status-bar">
       <span id="ai-info">正在讀取模型設定…</span>
-      <span>測試顧客 ID：<code id="tester-id">tester-1</code></span>
+      <span>時間：<code id="clock-info">--</code>｜測試顧客 ID：<code id="tester-id">tester-1</code></span>
     </div>
 
     <div id="chat" class="chat-box" aria-live="polite"></div>
 
     <div class="composer-card">
       <div class="quick-chips">
-        <button type="button" class="chip" data-text="請問你們營業時間跟桌位有哪些？">詢問營業資訊</button>
-        <button type="button" class="chip" data-text="明天晚上 6 點，四大一小，電話 0912345678">明天晚間 5 位（口語）</button>
-        <button type="button" class="chip" data-text="明天中午 12 點，2 位，0987654321">明天午間 2 位</button>
+        <button type="button" class="chip" data-text="測試01，電話 0900-000-001，我要訂 12/24 18:00，2人">T01：P01 12/24 18:00 2人</button>
+        <button type="button" class="chip" data-text="測試02，電話 0900-000-002，我要訂 12/24 18:00，3人">T02：P02 12/24 18:00 3人</button>
+        <button type="button" class="chip" data-text="測試02，電話 0900-000-002，我要訂 12/24 15:00，2人">T03：15:00 時段外</button>
+        <button type="button" class="chip" data-text="測試08，電話 0900-000-008，我要訂 12/24 18:00，2人">T05：P08 客滿候補</button>
+        <button type="button" class="chip" data-text="測試09，電話 0900-000-009，我要訂 12/24 18:00，2人">T06：P09 候補第2位</button>
+        <button type="button" class="chip" data-text="查詢 W0002">T07：查詢 W0002</button>
+        <button type="button" class="chip" data-text="查詢 0900-000-001">T09：查電話</button>
+        <button type="button" class="chip" data-text="查詢 R9999">T10：查無 R9999</button>
+        <button type="button" class="chip" data-text="設定時間 2026-12-24 11:00">T16：設 11:00</button>
+        <button type="button" class="chip" data-text="設定時間 2026-12-24 17:00">T17：設 17:00</button>
+        <button type="button" class="chip" data-text="設定時間 2026-12-24 17:30">T18：設 17:30</button>
         <button type="button" class="chip" data-text="確認">確認</button>
-        <button type="button" class="chip" data-text="我選第一個方案">選第一個方案</button>
         <button type="button" class="chip" data-text="取消">取消</button>
       </div>
       <form id="chat-form">
-        <input id="message-input" type="text" placeholder="輸入顧客訊息，例如：明天晚上 6 點，3 位，電話 0912345678" autocomplete="off" required>
+        <input id="message-input" type="text" placeholder="輸入訊息，例如：查詢 R0003、取消 R0003、設定時間 2026-12-24 11:00 或 測試01 0900-000-001 12/24 18:00 2人" autocomplete="off" required>
         <button id="send-btn" class="send-btn" type="submit">送出</button>
       </form>
     </div>
@@ -84,6 +91,7 @@
     const sendBtn = document.querySelector("#send-btn");
     const testerIdEl = document.querySelector("#tester-id");
     const aiInfoEl = document.querySelector("#ai-info");
+    const clockInfoEl = document.querySelector("#clock-info");
 
     let testerCounter = 1;
     let currentUserId = `tester-${testerCounter}`;
@@ -96,10 +104,10 @@
       bubble.className = "bubble";
       bubble.textContent = text;
 
-      if (reservation) {
+      if (reservation && reservation.status !== "cancelled") {
         const banner = document.createElement("div");
         banner.className = "booking-banner";
-        banner.textContent = `✓ 已建立訂位 #${reservation.id}（${reservation.date} ${reservation.time}，${reservation.guestCount} 位），業主後台已同步更新`;
+        banner.textContent = `✓ 已建立訂位 ${reservation.code || `#${reservation.id}`}（${reservation.date} ${reservation.time}，${reservation.guestCount} 位）`;
         bubble.append(banner);
       }
 
@@ -126,12 +134,14 @@
 
     async function refreshHealth() {
       try {
-        const mode = bridge.getMode();
-        if (mode === "browser-local") {
-          aiInfoEl.innerHTML = "模式：<code>GitHub Pages 瀏覽器展示模式</code>（如需連接 Gemini 後端，請先於業主後台點「連線設定」）";
+        const data = await bridge.fetchHealth();
+        if (data.clock) {
+          clockInfoEl.textContent = `${data.clock.label}${data.clock.isSimulated ? "（模擬）" : ""}`;
+        }
+        if (bridge.getMode() === "browser-local") {
+          aiInfoEl.innerHTML = "模式：<code>GitHub Pages 瀏覽器展示模式</code>";
           return;
         }
-        const data = await bridge.fetchHealth();
         if (data.ai?.enabled) {
           aiInfoEl.innerHTML = `AI 備援鏈：<code>${data.ai.models.join(" → ")}</code> → 規則式兜底`;
         } else {
@@ -153,6 +163,9 @@
 
       try {
         const data = await bridge.sendChat(currentUserId, trimmed);
+        if (data.clock) {
+          clockInfoEl.textContent = `${data.clock.label}${data.clock.isSimulated ? "（模擬）" : ""}`;
+        }
         appendMessage("bot", data.text, formatEngineMeta(data.meta, data.elapsedMs), data.reservation);
       } catch (error) {
         appendMessage("bot", `測試失敗：${error.message}`);
@@ -177,11 +190,11 @@
       currentUserId = `tester-${testerCounter}`;
       testerIdEl.textContent = currentUserId;
       chat.replaceChildren();
-      appendMessage("bot", "已切換為新顧客對話。歡迎輸入任何訂位需求或營業詢問開始測試！");
+      appendMessage("bot", "已切換為新顧客對話。歡迎輸入訂位、查詢或模擬時間指令開始測試！");
       input.focus();
     });
 
-    appendMessage("bot", "您好！這裡是訂位對話測試模擬器。請試著輸入訂位需求（或點下方快捷範例），完成訂位後可直接到業主後台查看即時更新。");
+    appendMessage("bot", "您好！這裡是訂位對話測試模擬器。已支援 90 分鐘規則、候補佇列、Min-Heap 提醒、Hash Table 查詢與模擬時間控制。");
     refreshHealth();
   </script>
 </body>

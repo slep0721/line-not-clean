@@ -76,6 +76,7 @@ if (adminPassword.length < 20 || /replace-this|change-me/iu.test(adminPassword))
 export const config = Object.freeze({
   lineChannelSecret: required("LINE_CHANNEL_SECRET"),
   lineChannelAccessToken: required("LINE_CHANNEL_ACCESS_TOKEN"),
+  linePushEnabled: process.env.LINE_PUSH_ENABLED?.trim().toLowerCase() !== "false",
   adminPassword,
   port,
   timeZone: process.env.TIME_ZONE?.trim() || "Asia/Taipei",

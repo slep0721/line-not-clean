@@ -1,70 +1,60 @@
-# LINE 餐廳訂位系統
+# LINE 餐廳訂位系統（12/4 資料結構延伸版）
 
-顧客透過 LINE 提供日期、時間、人數與電話。系統採用 **Gemini 多模型備援（`gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`）＋規則式引擎兜底** 的混合架構：自然語言交由 Gemini 理解，營業時間、桌位庫存與寫入 SQLite 則由本機程式嚴格驗證；若遇 API 過載或逾時，會自動降級至備援模型或內建規則問答，確保訂位不中斷。
+顧客透過 LINE 提供姓名、電話、日期、時間與人數。系統採用 **Gemini 多模型備援（`gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`）＋規則式引擎兜底** 的混合架構，並明確使用 **佇列（Queue）**、**最小堆積（Min-Heap）** 與 **雜湊表（Hash Table）** 實作候補名單、用餐提醒、快速查詢與重複訂位防呆（加上候補 10 分鐘保留時限），同時將狀態持久化至 SQLite，伺服器重啟時自動從資料庫重建記憶體資料結構。
 
 ## 店家規則
 
 - 全年無休；營業時間分為 **中午時段 11:30–14:30** 與 **晚上時段 17:00–20:00**。
-- 每筆訂位保留桌位 2 小時，因此最晚入座時間為中午 **12:30** 與晚上 **18:00**。
-- 店內有 6 張 4 人桌及 6 張 2 人桌，最多可安排 36 位。
-- 5 位以上會先列出當下可用的拆桌方案；顧客選擇方案後才建立訂位。
-- 顧客回覆「確認」或選擇拆桌方案後，系統才寫入訂位資料。
+- 每筆訂位保留桌位 **90 分鐘**，因此最晚入座時間為中午 **13:00** 與晚上 **18:30**。
+- 店內有 6 張 4 人桌及 6 張 2 人桌（1–2 人配 2 人桌、3–4 人配 4 人桌、5 人以上支援拆桌，最多 36 位）。
+- 訂位編號格式為 `R0001`、`R0002`……；候補編號格式為 `W0001`、`W0002`……。
+
+## 資料結構設計與重啟重建（`src/structures.mjs` + `src/database.mjs`）
+
+1. **① 候補名單：`FifoQueue`（頭指標環狀佇列）**
+   - 依 `(日期 | 時段 | 桌型容量 2或4)` 各自維護獨立的 FIFO 佇列；入隊與出隊皆為均攤 $O(1)$。
+   - 空出桌位時取出隊首並進入 **10 分鐘保留確認（加分功能）**；確認後成立訂位並加入提醒堆積，放棄或逾時則通知下一位，佇列清空後才釋出桌位。
+   - **重啟重建**：從 `waitlist` 表讀取所有紀錄，依建立順序（`id`）將狀態為 `waiting` 的項目重新 `enqueue` 至對應佇列，`offered` 項目重新排入保留逾時堆積。
+2. **② 用餐提醒：`MinHeap`（二元最小堆積）**
+   - 訂位成立時將 `提醒時間 = 用餐時間前 60 分鐘` 推入最小堆積（$O(\log N)$）。
+   - 支援 **模擬時間**（LINE 指令 `設定時間 2026-12-24 11:00` 或後台按鈕控制）與真實時鐘定期檢查堆頂；已取消訂位採用 **惰性刪除（Lazy Deletion）**，於取出堆頂時透過雜湊表 $O(1)$ 檢查狀態並略過，不觸發提醒。
+   - **重啟重建**：讀取 `reservations` 表中所有 `status = 'reserved'` 且尚未發送提醒（`reminded_at IS NULL`）的訂位，重新計算觸發時間並推入 `MinHeap`。
+3. **③④ 訂位查詢與重複確認：`HashTable`（分離鏈結法雜湊表，具自動擴容）**
+   - 維護 `bookingByCode`（`R0001 -> 訂位`）、`waitlistByCode`（`W0001 -> 候補`）與 `bookingsByPhone` / `waitlistByPhone`（`標準化電話 -> 多筆紀錄陣列`），平均時間複雜度 $O(1)$。
+   - 輸入 `查詢 R0012`、`查詢 W0002` 或 `查詢 0900-000-001` 可直接查到結果；訂位時透過電話雜湊表檢查同日重疊（開始時間相差 $< 90$ 分鐘）之訂位或候補，確認前**不佔用桌位**。
+   - **重啟重建**：讀取 `reservations` 與 `waitlist` 全部資料列，重新插入四張記憶體雜湊表完成 $O(1)$ 索引重建。
 
 ## 設定與啟動
 
 需求：Node.js 22.13 以上版本。此專案使用 Node.js 內建 SQLite 與 `fetch`，無需安裝 npm 套件。
 
-1. 在 [LINE 官方帳號管理頁](https://tw.linebiz.com/login/) 建立官方帳號，並在「設定」→「Messaging API」啟用 Messaging API。
-2. 到 [LINE Developers Console](https://developers.line.biz/console/) 打開該 Messaging API channel：從 **Basic settings** 複製 Channel secret；從 **Messaging API** 簽發並複製 Channel access token。
-3. 若還沒有 `.env`，才將 `.env.example` 複製成 `.env`；接著填入 LINE 設定與 `GEMINI_API_KEY`。`GEMINI_MODEL` 預設為 `gemini-3.8-flash`，`GEMINI_FALLBACK_MODELS` 預設為 `gemini-3.6-flash,gemini-3.5-flash-lite`（若留空 `GEMINI_API_KEY` 仍會以規則式問答運作）。`ADMIN_PASSWORD` 請使用至少 20 個字元的隨機密碼。
-
-   ```powershell
-   Copy-Item .\line-meeting-assistant\.env.example .\line-meeting-assistant\.env
-   ```
-
-4. 從工作區根目錄啟動服務：
+1. 在 [LINE 官方帳號管理頁](https://tw.linebiz.com/login/) 建立官方帳號並啟用 Messaging API。
+2. 在 `.env` 填入 `LINE_CHANNEL_SECRET`、`LINE_CHANNEL_ACCESS_TOKEN`、`GEMINI_API_KEY`（選填，預設使用 `gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`）與至少 20 字元的 `ADMIN_PASSWORD`。
+3. 啟動本機伺服器：
 
    ```powershell
    node .\line-meeting-assistant\src\server.mjs
    ```
 
-   若 PowerShell 已位於本專案資料夾，可執行 `node .\src\server.mjs` 或 `npm.cmd start`。服務啟動後可在 `http://localhost:3000/health` 確認狀態與目前啟用的 Gemini 模型鏈。
-
-5. 另開 PowerShell 啟動 Cloudflare Quick Tunnel：
+4. 另開 PowerShell 啟動 Cloudflare Quick Tunnel：
 
    ```powershell
    & "C:\Program Files (x86)\cloudflared\cloudflared.exe" tunnel --url http://localhost:3000
    ```
 
-   複製輸出的 `https://....trycloudflare.com` 網址。
+5. 將輸出網址加上 `/webhook` 貼回 LINE Developers Console 的 **Webhook URL**，按 **Update** → **Verify**，並啟用 **Use webhook**。
 
-6. 回到 LINE Developers Console 的 channel → **Messaging API** 分頁，在 **Webhook URL** 填入 `https://....trycloudflare.com/webhook`，按 **Verify**，再啟用 **Use webhook**。
+## 指令與業主後台操作
 
-保持 Node 服務和 cloudflared 兩個 PowerShell 視窗開啟。Quick Tunnel 停止或重開後，網址可能改變；網址改變時要更新 LINE Webhook URL。
-
-## 顧客訂位對話
-
-可使用自然口語一次或分次提供資料，例如：
-
-> 下週五晚餐 6 點，四大一小，電話 0912345678。
-
-- 系統支援相對日期（明天、後天、這週六、下週五）、口語人數（四大一小、一家三口）與營業資訊詢問。
-- 若時間不在可訂位時段，助理會說明中午與晚上營業時間及店內桌位資訊，並請顧客重新選擇。
-- 5 位以上會依當下空桌列出最多兩種拆桌方案，例如「4 人桌 × 1 + 2 人桌 × 1」或「4 人桌 × 2」。顧客回覆方案代號或自然語氣選擇後才完成訂位。輸入「取消」可放棄目前流程；輸入 `/help` 可查看說明。
-
-## 業主後台與本機對話測試
-
-在瀏覽器開啟 `http://localhost:3000/admin`；若從其他裝置查看，使用目前的 Quick Tunnel 網址加上 `/admin`。登入帳號為 `owner`，密碼使用 `.env` 的 `ADMIN_PASSWORD`。
-
-- **即時訂位狀況總覽**：頂部卡片即時顯示本時段與全日訂位組數／人數、現場入座進度（用餐中／待入座／已離席／已取消）、剩餘空桌與可容納人數，以及下一組待入座資訊與一鍵報到按鈕。
-- **桌位平面圖**：可切換 **中午時段（11:30–14:30）** 與 **晚上時段（17:00–20:00）**，並選擇整個時段或單一時間點查看 12 張桌位狀態（藍色可訂、橘色待入座、紅色用餐中）；桌卡上可直接點選「報到入座」或「結帳離席」。
-- **當日訂位與入座管理**：依中午時段與晚上時段分開列出所選日期的訂位狀態、預計離席時間與現場操作（報到入座／已離席／取消／恢復待入座）；離席或取消的訂位會立即釋出桌位。
-- **本機對話測試模擬器**：開啟 `http://localhost:3000/test`（與後台同組帳密），可免開 Cloudflare Tunnel 直接測試 Gemini 多模型對話與即時寫入後台。
-- **GitHub Pages（`github.io`）運行模式**：
-  - 專案根目錄提供 `index.html`、`admin.html`、`test-chat.html` 與 `browser-store.js`。
-  - 在 GitHub Pages 開啟後台時，預設會以 **瀏覽器獨立模式** 立即運作（完整支援午／晚時段、方案二即時概況、一鍵報到／離席／取消，且與 `test-chat.html` 跨分頁即時同步）。
-  - 若要連接本機或雲端執行中的 Node.js + SQLite + Gemini 真實後端，點選後台右上角「連線設定」，填入 Cloudflare Tunnel 網址（如 `https://xxxx.trycloudflare.com`）或 `http://localhost:3000` 及 `.env` 中的 `ADMIN_PASSWORD` 即可即時同步（後端已內建 `github.io` 與 `localhost` CORS 支援）。
-- 新訂位完成或狀態變更時，所有開啟中的後台頁面會即時同步更新；按「啟用桌面提醒」可額外開啟瀏覽器通知。
-- 後台與測試模擬器皆透過密碼保護，因為 Cloudflare Tunnel 也會讓外部網路連到本機服務。
-
-訂位資料存於 `data/reservations.sqlite`；舊版會議資料庫 `data/meetings.sqlite` 不會被刪除。請勿分享 `.env`、後台密碼或訂位資料庫。
+- **LINE／模擬器指令**：
+  - 訂位：`測試01，電話 0900-000-001，我要訂 12/24 18:00，2人`
+  - 查詢：`查詢 R0001`、`查詢 W0002`、`查詢 0900-000-001`
+  - 取消：`取消 R0001`、`取消 W0002`
+  - 保留回覆：`確認`／`放棄`（或 `確認 W0001`／`放棄 W0001`）
+  - 模擬時間：`設定時間 2026-12-24 11:00`、`恢復真實時間`
+- **業主後台（`http://localhost:3000/admin`）**：
+  - 頂部提供 **模擬時間控制面板**、**清空全部測試資料**、**即時訂位狀況總覽** 與 **資料結構即時狀態**。
+  - 中段提供 **中午／晚上時段切換** 與 **四色桌位平面圖**（可訂／待入座／保留中／用餐中，清楚顯示 `2 人桌 X/6`、`4 人桌 Y/6` 與「保留給誰」）。
+  - 下段包含 **候補名單佇列**、**通知紀錄**（Min-Heap 提醒與候補推播）、**快速補單表單**（支援一鍵帶入 `P01`～`P09`）、**Hash Table 查詢框** 與 **當日訂位列表**。
+- **對話測試模擬器**：`http://localhost:3000/test`。
+- **GitHub Pages（`github.io`）**：提供 `index.html`、`admin.html`、`test-chat.html` 與 `browser-store.js`，支援瀏覽器獨立模式或於「連線設定」連回真實後端。
