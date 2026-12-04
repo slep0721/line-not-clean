@@ -230,8 +230,10 @@ const markEventDoneStatement = database.prepare(
 // --- Explicit In-Memory Data Structures ---
 const bookingByCode = new HashTable(101);
 const bookingsByPhone = new HashTable(101);
+const bookingsByName = new HashTable(101);
 const waitlistByCode = new HashTable(101);
 const waitlistByPhone = new HashTable(101);
+const waitlistByName = new HashTable(101);
 const waitlistQueues = new Map(); // Key: `${date}|${time}|${tableCapacity}` -> FifoQueue<waitlistCode>
 const reminderHeap = new MinHeap((a, b) => a.triggerAtMs - b.triggerAtMs || a.seq - b.seq);
 const holdExpiryHeap = new MinHeap((a, b) => a.expiresAtMs - b.expiresAtMs || a.seq - b.seq);
@@ -498,6 +500,19 @@ function appendToPhoneBucket(hashTable, phone, entry) {
   else bucket.push(entry);
 }
 
+function appendToNameBucket(hashTable, name, entry) {
+  const key = String(name ?? "").trim().toUpperCase();
+  if (!key || key === "顧客") return;
+  let bucket = hashTable.get(key);
+  if (!bucket) {
+    bucket = [];
+    hashTable.set(key, bucket);
+  }
+  const existingIdx = bucket.findIndex((item) => item.id === entry.id);
+  if (existingIdx >= 0) bucket[existingIdx] = entry;
+  else bucket.push(entry);
+}
+
 function scheduleReminderFor(reservation) {
   if (reservation.status !== "reserved" || reservation.remindedAt) return;
   const diningMs = localDateTimeToMs(reservation.date, reservation.time, 0);
@@ -526,12 +541,14 @@ function scheduleHoldExpiryFor(waitlistItem) {
 function indexReservation(reservation, scheduleReminder = true) {
   bookingByCode.set(reservation.code.toUpperCase(), reservation);
   appendToPhoneBucket(bookingsByPhone, reservation.phone, reservation);
+  appendToNameBucket(bookingsByName, reservation.guestName, reservation);
   if (scheduleReminder) scheduleReminderFor(reservation);
 }
 
 function indexWaitlist(item, enqueueWaiting = true) {
   waitlistByCode.set(item.code.toUpperCase(), item);
   appendToPhoneBucket(waitlistByPhone, item.phone, item);
+  appendToNameBucket(waitlistByName, item.guestName, item);
   if (enqueueWaiting && item.status === "waiting") {
     getOrCreateQueue(item.date, item.time, item.tableCapacity).enqueue(item.code);
   }
@@ -543,8 +560,10 @@ function indexWaitlist(item, enqueueWaiting = true) {
 export function rebuildDataStructures() {
   bookingByCode.clear();
   bookingsByPhone.clear();
+  bookingsByName.clear();
   waitlistByCode.clear();
   waitlistByPhone.clear();
+  waitlistByName.clear();
   waitlistQueues.clear();
   reminderHeap.clear();
   holdExpiryHeap.clear();
@@ -739,6 +758,16 @@ export function lookupByIdentifier(rawQuery) {
       .map((item) => ({ ...item, position: getWaitlistPosition(item) }))
       .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id);
     return { type: "phone", phone, reservations, waitlists };
+  }
+
+  const nameKey = query.toUpperCase();
+  const byNameReservations = [...(bookingsByName.get(nameKey) ?? [])]
+    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id);
+  const byNameWaitlists = [...(waitlistByName.get(nameKey) ?? [])]
+    .map((item) => ({ ...item, position: getWaitlistPosition(item) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time) || a.id - b.id);
+  if (byNameReservations.length > 0 || byNameWaitlists.length > 0) {
+    return { type: "name", name: query, reservations: byNameReservations, waitlists: byNameWaitlists };
   }
 
   return { type: "not_found", query };
@@ -1079,6 +1108,42 @@ export function cancelByCode(rawCode) {
   waiter.status = "cancelled";
   persistWaitlistState(waiter);
   return { waitlist: waiter, notifications: [] };
+}
+
+export function cancelByTarget(rawTarget, filter = {}) {
+  const trimmed = String(rawTarget ?? "").trim();
+  if (!trimmed) return { error: "INVALID_CODE" };
+
+  const parsed = parseLookupCode(trimmed);
+  if (parsed) return cancelByCode(trimmed);
+
+  const lookup = lookupByIdentifier(trimmed);
+  if (lookup.type !== "phone" && lookup.type !== "name") {
+    return { error: "NOT_FOUND", code: trimmed };
+  }
+
+  const matchSlot = (item) =>
+    (!filter.date || item.date === filter.date)
+    && (!filter.time || item.time === filter.time);
+
+  const activeBookings = lookup.reservations.filter((r) => isBlockingStatus(r.status) && matchSlot(r));
+  const activeWaitlists = lookup.waitlists.filter((w) => (w.status === "waiting" || w.status === "offered") && matchSlot(w));
+
+  if (activeBookings.length === 1 && activeWaitlists.length === 0) {
+    return cancelByCode(activeBookings[0].code);
+  }
+  if (activeBookings.length === 0 && activeWaitlists.length === 1) {
+    return cancelByCode(activeWaitlists[0].code);
+  }
+  if (activeBookings.length === 0 && activeWaitlists.length === 0) {
+    return { error: "NO_ACTIVE_MATCH", target: trimmed };
+  }
+  return {
+    error: "AMBIGUOUS",
+    target: trimmed,
+    reservations: activeBookings,
+    waitlists: activeWaitlists,
+  };
 }
 
 export function updateReservationStatus(id, nextStatus) {

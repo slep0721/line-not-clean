@@ -1,6 +1,6 @@
 import { config } from "./config.mjs";
 import {
-  cancelByCode,
+  cancelByTarget,
   clearConversation,
   confirmWaitlistHold,
   createReservation,
@@ -428,37 +428,68 @@ function formatLookupReply(rawTarget) {
     return `候補查詢結果：\n${waitlistSummary(res.waitlist, res.position)}`;
   }
 
-  if (res.type === "phone") {
+  if (res.type === "phone" || res.type === "name") {
     const parts = [];
     if (res.reservations.length > 0) {
       parts.push("【訂位資料】");
       for (const item of res.reservations) {
-        parts.push(`• ${item.code}｜${item.date} ${item.time}｜${item.guestCount} 位｜${item.tables.map(tableName).join("、")}｜${STATUS_LABELS[item.status] ?? item.status}`);
+        parts.push(`• ${item.code}｜${item.guestName}｜${item.date} ${item.time}｜${item.guestCount} 位｜${item.tables.map(tableName).join("、")}｜${STATUS_LABELS[item.status] ?? item.status}`);
       }
     }
     if (res.waitlists.length > 0) {
       parts.push("【候補資料】");
       for (const item of res.waitlists) {
         const pos = item.status === "waiting" && item.position ? `第 ${item.position} 位` : (STATUS_LABELS[item.status] ?? item.status);
-        parts.push(`• ${item.code}｜${item.date} ${item.time}｜${item.tableCapacity} 人桌（${item.guestCount} 位）｜${pos}`);
+        parts.push(`• ${item.code}｜${item.guestName}｜${item.date} ${item.time}｜${item.tableCapacity} 人桌（${item.guestCount} 位）｜${pos}`);
       }
     }
+    const header = res.type === "phone"
+      ? `電話 ${formatPhoneDisplay(res.phone)} 的查詢結果：`
+      : `「${res.name}」的查詢結果：`;
     if (parts.length === 0) {
-      return `查無電話 ${formatPhoneDisplay(res.phone)} 的訂位或候補資料。`;
+      return res.type === "phone"
+        ? `查無電話 ${formatPhoneDisplay(res.phone)} 的訂位或候補資料。`
+        : `查無「${res.name}」的訂位或候補資料。`;
     }
-    return `電話 ${formatPhoneDisplay(res.phone)} 的查詢結果：\n${parts.join("\n")}`;
+    return `${header}\n${parts.join("\n")}`;
   }
 
-  return `查無「${rawTarget}」的訂位或候補資料，請輸入正確編號（如 R0001、W0001）或電話號碼。`;
+  return `查無「${rawTarget}」的訂位或候補資料，請輸入正確編號（如 R0001、W0001）、姓名或電話號碼。`;
 }
 
-async function handleCancelCode(code) {
-  const outcome = cancelByCode(code);
+function extractCancelTarget(rawRest, fullText) {
+  const rest = String(rawRest ?? "").trim();
+  const code = /\b([RW]\d{1,5}|#\d{1,5})\b/iu.exec(rest);
+  if (code) return code[1];
+  const phone = parsePhone(rest);
+  if (phone) return phone;
+  const name = parseGuestName(rest) || parseGuestName(fullText);
+  if (name) return name;
+  return rest.split(/[\s,，。；;]+/u)[0] ?? "";
+}
+
+async function handleCancelTarget(userId, rawTarget, fullText = "") {
+  const parsedDate = fullText ? parseDate(fullText)?.value : "";
+  const parsedClock = fullText ? parseClock(fullText)?.value : "";
+  const target = extractCancelTarget(rawTarget, fullText);
+  const outcome = cancelByTarget(target, { date: parsedDate, time: parsedClock });
+
   if (outcome.error === "INVALID_CODE") {
-    return { text: "請提供正確的訂位或候補編號，例如「取消 R0001」或「取消 W0001」。", reservation: null };
+    return { text: "請提供欲取消的訂位編號、候補編號、姓名或電話，例如「取消 R0003」或「取消 P03」。", reservation: null };
   }
   if (outcome.error === "NOT_FOUND") {
-    return { text: `查無編號 ${outcome.code} 的訂位或候補資料，請確認後再試。`, reservation: null };
+    return { text: `查無「${outcome.code}」的訂位或候補資料，請確認編號、姓名或電話是否正確。`, reservation: null };
+  }
+  if (outcome.error === "NO_ACTIVE_MATCH") {
+    return { text: `「${outcome.target}」目前沒有有效（待入座／保留中／候補）的訂位或候補可取消。`, reservation: null };
+  }
+  if (outcome.error === "AMBIGUOUS") {
+    const lines = [
+      `「${outcome.target}」目前有多筆有效紀錄，請直接指定編號取消（例如「取消 ${outcome.reservations[0]?.code ?? outcome.waitlists[0]?.code}」）：`,
+      ...outcome.reservations.map((r) => `• 訂位 ${r.code}｜${r.date} ${r.time}｜${r.guestCount} 位`),
+      ...outcome.waitlists.map((w) => `• 候補 ${w.code}｜${w.date} ${w.time}｜${w.guestCount} 位`),
+    ];
+    return { text: lines.join("\n"), reservation: null };
   }
   if (outcome.error === "ALREADY_FINAL") {
     return { text: `${outcome.waitlist.code} 目前狀態為「${STATUS_LABELS[outcome.waitlist.status] ?? outcome.waitlist.status}」，無法重複取消。`, reservation: null };
@@ -467,6 +498,7 @@ async function handleCancelCode(code) {
     return { text: `取消失敗：${outcome.error}`, reservation: null };
   }
 
+  clearConversation(userId);
   const delivered = await dispatchNotifications(outcome.notifications ?? []);
   if (outcome.reservation) {
     const lines = [`已取消訂位 ${outcome.reservation.code}（${outcome.reservation.date} ${outcome.reservation.time}，${outcome.reservation.guestName}），並已同步取消用餐提醒。`];
@@ -480,7 +512,7 @@ async function handleCancelCode(code) {
     };
   }
 
-  const lines = [`已取消候補 ${outcome.waitlist.code}（${outcome.waitlist.date} ${outcome.waitlist.time}）。`];
+  const lines = [`已取消候補 ${outcome.waitlist.code}（${outcome.waitlist.date} ${outcome.waitlist.time}，${outcome.waitlist.guestName}）。`];
   if (outcome.offered) {
     lines.push(`已將保留桌位轉通知下一位候補 ${outcome.offered.guestName}（${outcome.offered.code}）。`);
   }
@@ -756,8 +788,13 @@ function parseFastCommand(text) {
   if (lookupMatch) return { kind: "lookup", target: lookupMatch[1].trim() };
   if (/^(?:[RW]\d{1,5}|#\d{1,5})$/iu.test(trimmed)) return { kind: "lookup", target: trimmed };
 
-  const cancelCodeMatch = /^(?:取消|退訂|刪除)\s*[:：]?\s*([RW]\d{1,5}|#\d{1,5})$/iu.exec(trimmed);
-  if (cancelCodeMatch) return { kind: "cancel_code", code: cancelCodeMatch[1].trim() };
+  const cancelMatch = /^(?:取消|退訂|刪除)\s*[:：]?\s*(.+)$/iu.exec(trimmed);
+  if (cancelMatch) {
+    const rest = cancelMatch[1].trim();
+    if (!/^(?:這次|這個|目前|訂位流程|重複訂位|候補)$/iu.test(rest)) {
+      return { kind: "cancel_target", target: rest };
+    }
+  }
 
   const confirmCodeMatch = /^(?:確認|confirm)\s*[:：]?\s*(W\d{1,5})$/iu.exec(trimmed);
   if (confirmCodeMatch) return { kind: "confirm_hold", code: confirmCodeMatch[1].trim() };
@@ -882,8 +919,8 @@ export async function handleMessage(userId, message) {
     if (fastCmd.kind === "lookup") {
       return withMeta({ text: formatLookupReply(fastCmd.target), reservation: null }, "fast-path");
     }
-    if (fastCmd.kind === "cancel_code") {
-      return withMeta(await handleCancelCode(fastCmd.code), "fast-path");
+    if (fastCmd.kind === "cancel_target") {
+      return withMeta(await handleCancelTarget(userId, fastCmd.target, text), "fast-path");
     }
     if (fastCmd.kind === "confirm_hold") {
       return withMeta(await handleConfirmHold(fastCmd.code), "fast-path");
@@ -973,7 +1010,7 @@ export async function handleMessage(userId, message) {
         return withMeta({ text: formatLookupReply(analysis.lookupTarget), reservation: null }, "gemini", model);
       }
       if (analysis.intent === "cancel_booking" && analysis.lookupTarget) {
-        return withMeta(await handleCancelCode(analysis.lookupTarget), "gemini", model);
+        return withMeta(await handleCancelTarget(userId, analysis.lookupTarget, text), "gemini", model);
       }
       if (analysis.intent === "help") {
         return withMeta({ text: analysis.reply ? `${analysis.reply}\n\n${restaurantInfo}` : helpText(), reservation: null }, "gemini", model);
