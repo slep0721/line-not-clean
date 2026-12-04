@@ -26,120 +26,107 @@
 
 ## 資料結構分析（作業第六章）
 
-本專案的資料結構實作位於 `src/structures.mjs`，並由 `src/database.mjs` 管理索引建立、事件排程與重開機重建；所有核心運算皆由記憶體資料結構完成，SQLite 僅負責持久化儲存，不使用 SQL `ORDER BY` 取代資料結構本身。
+這次作業的資料結構程式都放在 `src/structures.mjs`，搭配 `src/database.mjs` 做索引建立、定時事件處理和重開機重建。實際的運算邏輯都是直接在記憶體的資料結構裡跑完，SQLite 只負責把資料存起來，沒有偷用 SQL 的 `ORDER BY` 來代替佇列或堆積。
 
 ### 一、候補名單（功能 ①）— 佇列（`FifoQueue`）
 
-1. **採用的結構與儲存內容**
-   - 在 `src/structures.mjs`（第 8–68 行）實作頭指標位移的先進先出佇列 `FifoQueue`，並於 `src/database.mjs`（第 237、476–488 行）以 `waitlistQueues`（`Map<queueKey, FifoQueue>`）管理。
-   - 依 `queueKey = "${date}|${time}|${tableCapacity}"` 區分每個日期、時段下的「2 人桌候補佇列（`tableCapacity = 2`）」與「4 人桌候補佇列（`tableCapacity = 4`）」。
-   - 佇列內存放候補編號（如 `W0001`），並透過雜湊表 `waitlistByCode`（第 234 行）對應完整候補物件，內含 `id`、`code`、`date`、`time`、`tableCapacity`、`guestCount`、`guestName`、`phone`、`lineUserId`、`status`、`holdTableId`、`holdExpiresAtMs`、`createdAt`。
-2. **選用原因與替代方案比較**
-   - 候補名單嚴格遵守先進先出（FIFO）原則。若直接使用一般陣列的 `Array.shift()` 取出隊首，每次出隊都需要把後方元素往前搬移，時間複雜度為 $O(n)$；若改用每次入隊／查詢都重新依建立時間排序的陣列，則為 $O(n \log n)$；若只靠 SQL `ORDER BY created_at LIMIT 1`，則每次查詢與遞補都須存取磁碟與掃描索引，也不符合資料結構實作規定。
-   - 採用「陣列＋頭指標 `#head`」的 `FifoQueue`：出隊僅遞增 `#head`（並在未使用空間超過門檻 `#head > 32 && #head * 2 >= items.length` 時做一次壓縮），取得均攤 $O(1)$ 的出隊效率。
-3. **主要操作的時間複雜度**（設該時段單條佇列長度為 $n$）
-   - 登記候補 `enqueue`（`joinWaitlist`，`src/database.mjs` 第 852–902 行）：均攤 $O(1)$
-   - 取出隊首遞補 `dequeue` / `peek`（`offerFreedTableToWaitlist`，第 931–979 行）：均攤 $O(1)$／$O(1)$
-   - 查詢候補順位 `indexOf`（`getWaitlistPosition`，第 730–736 行）：$O(n)$
-   - 取消排隊中的候補 `removeWhere`（`cancelByCode`，第 1085–1111 行）：$O(n)$
-4. **程式碼位置**
-   - 佇列類別：`src/structures.mjs` 第 8–68 行（`FifoQueue`：`enqueue`、`dequeue`、`peek`、`indexOf`、`removeWhere`）
-   - 佇列管理與業務邏輯：`src/database.mjs` 第 237 行（`waitlistQueues`）、第 480–488 行（`getOrCreateQueue`）、第 730–736 行（`getWaitlistPosition`）、第 852–902 行（`joinWaitlist`）、第 931–979 行（`offerFreedTableToWaitlist`）、第 1085–1111 行（`cancelByCode`）
-5. **遇到的問題與對策（含取消與重啟重建）**
-   - **客滿判定與 2 人桌／4 人桌分流問題**：原本配桌邏輯在 2 人桌滿桌時會自動改配 4 人桌，導致 2 人訂位無法觸發 2 人桌候補。修正 `enumeratePlans`（`src/database.mjs` 第 611–638 行）為 1–2 位嚴格配 2 人桌、3–4 位嚴格配 4 人桌，才能正確在 `6/6` 滿桌時啟動對應桌型的候補佇列。
-   - **已取消／插隊取消處理**：主動取消排隊中的候補時，呼叫 `queue.removeWhere((code) => code === waiter.code)` 自佇列移除並將資料庫狀態更新為 `cancelled`；若發生極端狀態不一致，取出隊首時也會檢查 `waiter.status === "waiting"`，否則跳過。
-   - **重啟重建方式**：伺服器啟動時呼叫 `rebuildDataStructures()`（`src/database.mjs` 第 560–585 行），從 SQLite `waitlist` 表讀出所有資料列（第 190–194 行，不使用 SQL `ORDER BY`），在 JavaScript 中依遞增主鍵 `id` 排序後逐筆呼叫 `indexWaitlist()`，將 `status === "waiting"` 的紀錄依序 `enqueue` 回對應時段的 `FifoQueue`，確保重開機後候補順位完全不變。
+1. **用了什麼結構、裡面存什麼**
+   - 在 `src/structures.mjs`（第 8–68 行）寫了一個會移動頭指標的先進先出佇列 `FifoQueue`，並在 `src/database.mjs`（第 237、480–488 行）用 `waitlistQueues` 管理。
+   - 系統會用 `${date}|${time}|${tableCapacity}` 當 key，把不同日期、時間和桌型（2 人桌 `tableCapacity = 2` 或 4 人桌 `tableCapacity = 4`）的候補拆成各自獨立的佇列，才不會混在一起。
+   - 佇列裡面存的是候補編號（像 `W0001`），完整的客人資料則對應放在 `waitlistByCode` 雜湊表（第 234 行）裡，包含 `id`、`code`、`date`、`time`、`tableCapacity`、`guestCount`、`guestName`、`phone`、`lineUserId`、`status`、`holdTableId`、`holdExpiresAtMs`、`createdAt`。
+2. **為什麼選它（跟其他做法比較）**
+   - 候補名單本來就要照排隊順序先進先出（FIFO）。如果直接拿一般陣列的 `Array.shift()` 來拿掉第一個人，後面整排元素都要往前搬一格，這樣會變成 `O(n)`；如果每次加入或查詢都用陣列重新排序時間，效率也會變成 `O(n log n)`；如果都靠 SQL `ORDER BY` 每次重查資料庫，也不符合不能只用 SQL 代替資料結構的規定。
+   - 所以改用「陣列＋頭指標 `#head`」的 `FifoQueue`：每次取出隊首只要把 `#head` 加 1，等前面浪費的空間太多（`#head > 32 && #head * 2 >= items.length`）才壓縮整理一次陣列，這樣出隊可以做到均攤 `O(1)`。
+3. **主要操作的時間複雜度**（假設這個時段佇列裡目前有 `n` 個人）
+   - 登記候補 `enqueue`（`joinWaitlist`，`src/database.mjs` 第 852–902 行）：均攤 `O(1)`
+   - 取出第 1 位遞補 `dequeue`／查看第 1 位 `peek`（`offerFreedTableToWaitlist`，第 931–979 行）：均攤 `O(1)`／`O(1)`
+   - 查目前排第幾位 `indexOf`（`getWaitlistPosition`，第 730–736 行）：`O(n)`
+   - 取消排隊中的候補 `removeWhere`（`cancelByCode`，第 1085–1111 行）：`O(n)`
+4. **程式在哪裡**
+   - 佇列本體：`src/structures.mjs` 第 8–68 行（`FifoQueue`：`enqueue`、`dequeue`、`peek`、`indexOf`、`removeWhere`）
+   - 候補業務流程：`src/database.mjs` 第 237 行（`waitlistQueues`）、第 480–488 行（`getOrCreateQueue`）、第 730–736 行（`getWaitlistPosition`）、第 852–902 行（`joinWaitlist`）、第 931–979 行（`offerFreedTableToWaitlist`）、第 1085–1111 行（`cancelByCode`）
+5. **遇到的問題和怎麼處理（含取消和重啟重建）**
+   - **2 人桌訂滿卻沒進候補的問題**：一開始測試的時候發現 2 人桌訂滿後系統會跑去配 4 人桌，害 2 人桌沒辦法測試客滿候補。後來修改 `enumeratePlans`（`src/database.mjs` 第 611–638 行），限制 1–2 人只能配 2 人桌、3–4 人只能配 4 人桌，這樣 T04 訂滿 6/6 後 T05 才能正確進入 2 人桌候補佇列。
+   - **排隊中途取消怎麼辦**：如果客人在還沒輪到時主動取消候補，`cancelByCode` 會呼叫 `queue.removeWhere(...)` 把該編號從佇列拿掉並改狀態為 `cancelled`；另外 `offerFreedTableToWaitlist` 拿隊首前也會檢查 `waiter.status === "waiting"`，確保不會通知到已經取消的人。
+   - **伺服器重啟後怎麼重建**：開機時會跑 `rebuildDataStructures()`（`src/database.mjs` 第 560–585 行），先從 SQLite `waitlist` 把所有紀錄讀出來（第 190–194 行，不用 SQL `ORDER BY`），在程式裡依主鍵 `id` 從小到大排好後再逐筆 `indexWaitlist()`，把還在 `waiting` 的資料按原本順序 `enqueue` 回對應的 `FifoQueue`，重開後排隊順序也不會跑掉。
 
 ---
 
 ### 二、用餐提醒（功能 ②）— 最小堆積（`MinHeap`）
 
-1. **採用的結構與儲存內容**
-   - 在 `src/structures.mjs`（第 70–144 行）實作陣列式二元最小堆積 `MinHeap`，並於 `src/database.mjs`（第 238 行）建立 `reminderHeap`。
-   - 比較函式為 `(a, b) => a.triggerAtMs - b.triggerAtMs || a.seq - b.seq`（最早到期的排在堆頂，同時間則依序號決定順序）。
-   - 每個堆積節點存放：`reservationCode`（訂位編號，如 `R0001`）、`triggerAtMs`（用餐時間前 60 分鐘之毫秒時間戳記）、`triggerTimeLabel`（格式化時間字串，供後台監控顯示）、`seq`（單調遞增序號）。
-2. **選用原因與替代方案比較**
-   - 若採「每分鐘掃描全部訂位陣列」或「每次設定時間都查詢資料庫並以 SQL `ORDER BY` 排序」，每次檢查都要花費 $O(N)$ 或觸發大量磁碟 I/O，當訂位累積多日後效能會線性下降。
-   - 若使用已排序陣列，每次插入新訂位必須移動元素（$O(N)$）。
-   - 採用 `MinHeap` 後，最快到期的提醒永遠位於堆頂（索引 `0`），檢查是否有到期提醒只需 $O(1)$ 的 `peek()`，新訂位插入與到期取出皆為 $O(\log N)$。
-3. **主要操作的時間複雜度**（設堆積內節點數為 $N$）
-   - 訂位成立加入提醒 `push`（`scheduleReminderFor`，`src/database.mjs` 第 516–528 行）：$O(\log N)$
-   - 檢查最近一筆是否到期 `peek`（`processDueEvents`，第 1231 行）：$O(1)$
-   - 取出並發送到期提醒 `pop`（`processDueEvents`，第 1232 行）：$O(\log N)$
-   - 訂位取消作廢提醒（採惰性刪除）：取消當下 $O(1)$ 更新雜湊表狀態，後續略過該過期節點之均攤代價為單次 $O(\log N)$
-4. **程式碼位置**
-   - 最小堆積類別：`src/structures.mjs` 第 70–144 行（`MinHeap`：`peek`、`push`、`pop`、`#siftUp`、`#siftDown`）
-   - 排程與觸發邏輯：`src/database.mjs` 第 238 行（`reminderHeap`）、第 516–528 行（`scheduleReminderFor`）、第 1210–1255 行（`processDueEvents`）、第 325–355 行（模擬時間 `getCurrentClock` / `setSimulatedClock` / `advanceSimulatedClock`）
-   - 通知分派（LINE Push＋網頁紀錄）：`src/notifications.mjs` 第 10–35 行（`dispatchNotifications`）、`src/server.mjs` 第 137–156 行（定時檢查器）
-5. **遇到的問題與對策（含取消與重啟重建）**
-   - **已取消訂位的提醒如何避免發送（惰性刪除 Lazy Deletion）**：直接從二元堆積中間搜尋並刪除特定節點需要 $O(N)$ 掃描與重整堆積，因此在 `cancelByCode`／`updateReservationStatus` 取消訂位時**不直接操作堆積**，而是將該筆訂位在 SQLite 與雜湊表 `bookingByCode` 中的 `status` 改為 `"cancelled"`。當 `processDueEvents()`（第 1231–1235 行）從堆積頂端 `pop()` 取出節點時，先透過 `bookingByCode.get(node.reservationCode)` 以 $O(1)$ 檢查 `!reservation || reservation.status !== "reserved" || reservation.remindedAt`，符合條件即直接略過不推播。此外，仍在佇列中等待遞補的候補（`W0002`）尚未呼叫 `createReservation`，因此不會進入 `reminderHeap`，確保候補者不會誤收用餐提醒。
-   - **模擬時間與測試保護**：實作 `app_state` 持久化模擬時鐘，設定或推進時間（LINE 指令 `設定時間 2026-12-24 11:00` 或後台按鈕）後立刻執行 `processDueEvents()`；所有提醒先寫入 `notifications` 表顯示於網頁「通知紀錄」，僅當訂位具備真實 LINE User ID 且未關閉推播時才呼叫 `LINE Push API`，避免測試耗盡月配額。
-   - **重啟重建方式**：伺服器啟動呼叫 `rebuildDataStructures()`（第 560–585 行），清空 `reminderHeap` 後讀出 SQLite `reservations` 所有資料列，透過 `scheduleReminderFor()`（第 516–528 行）篩選出所有 `status === "reserved"` 且 `remindedAt` 為空的訂位，重新計算「用餐前 60 分鐘」時間戳記並逐筆 `push` 回 `reminderHeap`。
+1. **用了什麼結構、裡面存什麼**
+   - 在 `src/structures.mjs`（第 70–144 行）實作了陣列式的二元最小堆積 `MinHeap`，並在 `src/database.mjs`（第 238 行）建立 `reminderHeap`。
+   - 排序條件用 `(a, b) => a.triggerAtMs - b.triggerAtMs || a.seq - b.seq`，誰的提醒時間最早就排在堆頂，如果同一分鐘有多筆再用遞增序號 `seq` 分先後。
+   - 每個節點裡面放 `reservationCode`（訂位編號，像 `R0001`）、`triggerAtMs`（用餐前 60 分鐘的時間戳記）、`triggerTimeLabel`（後台顯示用的時間字串）和 `seq`。
+2. **為什麼選它（跟其他做法比較）**
+   - 如果用笨方法每分鐘把全部訂位陣列掃一遍，或是每次調模擬時間就下 SQL `ORDER BY` 重查一次，訂位資料越來越多之後每次檢查都要花 `O(N)`；如果改用已排序陣列，雖然最快到期的在最前面，但每次有新訂位插進去都要往後搬一堆元素，還是要 `O(N)`。
+   - 換成 `MinHeap` 的好處是，下一筆最快要發的提醒永遠都在堆頂（第 0 格），平時定時器檢查只要 `peek()` 看一眼（`O(1)`）就知道要不要發；有新訂位 `push` 進來或到期 `pop` 出去也只要 `O(log N)`，效率好很多。
+3. **主要操作的時間複雜度**（假設堆積裡有 `N` 筆提醒）
+   - 訂位成立加入提醒 `push`（`scheduleReminderFor`，`src/database.mjs` 第 516–528 行）：`O(log N)`
+   - 查看最近一筆是否到期 `peek`（`processDueEvents`，第 1231 行）：`O(1)`
+   - 到期取出並發送提醒 `pop`（`processDueEvents`，第 1232 行）：`O(log N)`
+   - 訂位取消作廢提醒（惰性刪除）：取消當下只改雜湊表狀態 `O(1)`，之後從堆頂跳過這筆均攤也是 `O(log N)`
+4. **程式在哪裡**
+   - 最小堆積本體：`src/structures.mjs` 第 70–144 行（`MinHeap`：`peek`、`push`、`pop`、`#siftUp`、`#siftDown`）
+   - 提醒排程、觸發和模擬時間：`src/database.mjs` 第 238 行（`reminderHeap`）、第 325–355 行（模擬時間控制）、第 516–528 行（`scheduleReminderFor`）、第 1210–1255 行（`processDueEvents`）
+   - 推播分派與定時輪詢：`src/notifications.mjs` 第 11–35 行（`dispatchNotifications`）、`src/server.mjs` 第 160–181 行（`runDueEventsTick`）
+5. **遇到的問題和怎麼處理（含取消和重啟重建）**
+   - **取消的訂位怎麼避免誤發提醒（惰性刪除）**：如果客人一取消訂位就直接跑到堆積裡面找節點刪掉並重新調整樹狀結構，實作麻煩還要花 `O(N)` 搜尋。所以改用惰性刪除：`cancelByCode` 取消時完全不動 `reminderHeap`，只把資料庫跟雜湊表 `bookingByCode` 裡的 `status` 改成 `"cancelled"`；等到時間到了、`processDueEvents()`（第 1231–1235 行）把堆頂 `pop()` 出來時，才去查 `bookingByCode.get(node.reservationCode)`（`O(1)`），只要發現狀態不是 `"reserved"` 或已經提醒過，就直接略過不發。另外還在排隊候補的人（像 `W0002`）還沒成立訂位就不會推進這個 heap，所以像 T17 實測時 `P03` 跟 `P09` 就都不會收到提醒。
+   - **模擬時間和 LINE 推播額度問題**：提醒要在伺服器開著才會發，所以把模擬時間記在 `app_state` 表裡，後台按快捷時間或 LINE 輸入 `設定時間` 就會馬上觸發 `processDueEvents()`；而且每筆提醒都會先存進 `notifications` 表顯示在網頁通知紀錄，只有綁定真實 LINE User ID 且沒關掉 `LINE_PUSH_ENABLED` 才打 LINE Push，避免一直重複測試把免費推播次數用完。
+   - **伺服器重啟後怎麼重建**：重開時 `rebuildDataStructures()`（第 560–585 行）會先清空 `reminderHeap`，再把 SQLite `reservations` 的資料全讀出來，篩出所有 `status === "reserved"` 而且 `remindedAt` 還是空的訂位，重新呼叫 `scheduleReminderFor()` 算出用餐前 60 分鐘的時間推回堆積裡。
 
 ---
 
 ### 三、訂位查詢與重複確認（功能 ③、④）— 雜湊表（`HashTable`）
 
-1. **採用的結構與儲存內容**
-   - 在 `src/structures.mjs`（第 146–246 行）實作**分離鏈結法（Separate Chaining）**雜湊表 `HashTable`（採用 FNV-1a 字串雜湊函式 `#hash`，並於負載因子 $> 0.75$ 時自動擴容 `#resize`）。
-   - 在 `src/database.mjs`（第 231–236 行）共維護六組雜湊索引：
-     - `bookingByCode`：Key 為標準化訂位編號（如 `"R0001"`），Value 為完整訂位物件。
-     - `waitlistByCode`：Key 為標準化候補編號（如 `"W0001"`），Value 為完整候補物件。
-     - `bookingsByPhone`／`waitlistByPhone`：Key 為標準化電話（純數字，如 `"0900000001"`），Value 為該電話底下的訂位／候補物件陣列。
-     - `bookingsByName`／`waitlistByName`：Key 為大寫顧客姓名／代號（如 `"P03"`、`"測試03"`），Value 為對應紀錄陣列。
-2. **選用原因與替代方案比較**
-   - 若將所有訂位放在一般陣列並以線性搜尋（Linear Search）比對編號或電話，每次查詢與重複訂位檢查皆需 $O(N)$，資料量增大時效率顯著變差；若每次查詢都依賴 SQL `SELECT ... WHERE`，雖有資料庫索引仍多出跨程序／I/O 與反序列化成本，也不符合「由記憶體雜湊表完成查詢」之規定。
-   - 使用分離鏈結法 `HashTable` 配合自動擴容，可維持低碰撞率並提供平均 $O(1)$ 的直接定位能力。
+1. **用了什麼結構、裡面存什麼**
+   - 在 `src/structures.mjs`（第 146–246 行）自己寫了一個用分離鏈結法（Separate Chaining）處理碰撞的 `HashTable`（用 FNV-1a 算雜湊值，當元素數量超過容量的 0.75 倍時會自動 `#resize` 擴容）。
+   - 在 `src/database.mjs`（第 231–236 行）建了 6 張索引：`bookingByCode`（用訂位編號 `R0001` 查訂位物件）、`waitlistByCode`（用候補編號 `W0001` 查候補物件）、`bookingsByPhone`／`waitlistByPhone`（用標準化電話查紀錄陣列）、`bookingsByName`／`waitlistByName`（用大寫姓名查紀錄陣列）。
+2. **為什麼選它（跟其他做法比較）**
+   - 如果只用陣列存所有訂位，每次查編號、查電話或檢查重複訂位都要從第一筆找到最後一筆（`O(N)`），筆數多會變慢；如果每次查詢都只寫 SQL `SELECT ... WHERE`，就變成都在靠資料庫查，不符合使用記憶體雜湊表的規定。
+   - 自己寫 `HashTable` 加上負載過高會自動擴容的設計後，不管是查編號還是對電話，平均都能在 `O(1)` 直接定位找到資料。
 3. **主要操作的時間複雜度**
-   - 插入／更新索引 `set`（`indexReservation`／`indexWaitlist`）：均攤 $O(1)$（觸發擴容時為 $O(N)$）
-   - 依訂位／候補編號查詢 `get`（`lookupByIdentifier`，第 738–751 行）：平均 $O(1)$、最壞 $O(N)$
-   - 依電話或姓名查詢與重複訂位檢查（第 753–771、685–704 行）：平均 $O(1 + k)$（$k$ 為該支電話名下的紀錄筆數）
-   - 依編號取消訂位（`cancelByCode`，第 1085–1111 行）：查詢目標 $O(1)$（後續連動寫入與通知另計）
-4. **程式碼位置**
-   - 雜湊表類別：`src/structures.mjs` 第 146–246 行（`HashTable`：`#hash`、`set`、`get`、`delete`、`#resize`）
-   - 索引與查詢／取消：`src/database.mjs` 第 231–236 行（六組 `HashTable`）、第 490–558 行（`appendToPhoneBucket`、`appendToNameBucket`、`indexReservation`、`indexWaitlist`）、第 685–704 行（`findOverlappingForPhone`）、第 738–774 行（`lookupByIdentifier`）、第 1085–1147 行（`cancelByCode`、`cancelByTarget`）
-   - 對話整合：`src/assistant.mjs` 第 415–520 行（`formatLookupReply`、`handleCancelTarget`）、第 704–723 行（重複訂位確認）
-5. **遇到的問題與對策（含取消與重啟重建）**
-   - **電話格式不一致導致雜湊鍵錯失**：使用者輸入可能為 `0900-000-001`、`0900000001` 或 `+886 900 000 001`。透過 `normalizePhoneValue()`（`src/database.mjs` 第 244–249 行）統一正規化為 10 碼數字作為雜湊表 Key，確保各種寫法都命中同一格。
-   - **以姓名取消與「取消流程」誤判**：一開始只支援 `取消 R0003`，輸入 `取消P03` 時未命中編號格式而被當成新訂位。後續補上 `bookingsByName`／`waitlistByName` 雜湊表與 `cancelByTarget`（第 1113–1147 行），能直接透過姓名雜湊表找到唯一有效訂位並執行取消。
-   - **重啟重建方式**：伺服器啟動時呼叫 `rebuildDataStructures()`（`src/database.mjs` 第 560–585 行），清空各雜湊表後從 SQLite `reservations` 與 `waitlist` 讀取全部資料列，重新呼叫 `indexReservation()` 與 `indexWaitlist()` 插入 `bookingByCode`、`bookingsByPhone`、`bookingsByName`、`waitlistByCode`、`waitlistByPhone`、`waitlistByName`，重建完畢即可恢復 $O(1)$ 查詢。
+   - 新增或更新索引 `set`（`indexReservation`／`indexWaitlist`）：均攤 `O(1)`（剛好碰到擴容那次是 `O(N)`）
+   - 用訂位／候補編號查詢 `get`（`lookupByIdentifier`，第 738–751 行）：平均 `O(1)`、最壞 `O(N)`
+   - 用電話或姓名查詢、檢查時間重疊（第 753–771、685–704 行）：平均 `O(1 + k)`（`k` 是那支電話或那個名字底下的紀錄筆數）
+   - 依編號找訂位來取消（`cancelByCode`，第 1085–1111 行）：查目標 `O(1)`
+4. **程式在哪裡**
+   - 雜湊表本體：`src/structures.mjs` 第 146–246 行（`HashTable`：`#hash`、`set`、`get`、`delete`、`#resize`）
+   - 索引建立、查詢與取消：`src/database.mjs` 第 231–236 行（6 組 `HashTable`）、第 244–249 行（`normalizePhoneValue`）、第 490–558 行（`appendToPhoneBucket`、`appendToNameBucket`、`indexReservation`、`indexWaitlist`）、第 685–704 行（`findOverlappingForPhone`）、第 738–774 行（`lookupByIdentifier`）、第 1085–1147 行（`cancelByCode`、`cancelByTarget`）
+   - 對話流程整理：`src/assistant.mjs` 第 415–520 行（`formatLookupReply`、`handleCancelTarget`）、第 704–723 行（重複訂位確認）
+5. **遇到的問題和怎麼處理（含實測 T14 錯誤與重啟重建）**
+   - **電話格式寫法不一樣**：有時候輸入 `0900-000-001`、有時候打 `0900000001`，不整理的話當 key 會對不上，所以用 `normalizePhoneValue()`（第 244–249 行）全部清成純數字再放進雜湊表。
+   - **實測 T14 輸入「取消P03」出錯的問題**：原本程式只有寫死認 `取消 R0003` 這類編號格式，我在跑 T14 直接輸入 `取消P03` 的時候，又剛好撞到 Gemini API 逾時降級成規則引擎，系統沒認出來是取消指令，反而一直追問我要訂哪一天跟聯絡電話。發現這個問題請 AI 修正後，在 `src/database.mjs` 補了姓名雜湊表 `bookingsByName`／`waitlistByName` 和 `cancelByTarget()`，也在 `src/assistant.mjs` 讓 `parseFastCommand()` 可以抓到 `取消P03`，重新測試就順利直接取消 `R0003` 並清掉原本殘留的對話草稿。
+   - **伺服器重啟後怎麼重建**：`rebuildDataStructures()`（第 560–585 行）在系統啟動時先把六張雜湊表清空，再從 SQLite 的 `reservations` 和 `waitlist` 把全部資料列讀進來，透過 `indexReservation()` 與 `indexWaitlist()` 重新建回編號、電話跟姓名的雜湊索引。
 
-#### 雜湊表額外補充問題（功能 ③、④）
-1. **以電話為 Key 的設計方式**：`bookingsByPhone` 與 `waitlistByPhone` 以正規化後的電話字串（例如 `"0900000001"`）作為 Key，對應的 Value 是一個 **JavaScript 陣列（Array of Reservation / Waitlist Objects）**，用來存放該支電話名下的多筆訂位或候補物件（透過 `appendToPhoneBucket` 依 `id` 去重更新，第 490–501 行）。因此同一支電話可在中午與晚上（或同日重疊時段）擁有多筆訂位紀錄，彼此不會覆蓋。
-2. **時間重疊判斷與整體複雜度推導**：
-   - 在 `findOverlappingForPhone(phone, date, time)`（第 685–704 行）中，先以正規化電話透過 `bookingsByPhone.get(key)` 與 `waitlistByPhone.get(key)` 直接取出該電話的陣列，再逐筆檢查同日（`item.date === date`）、有效狀態（`reserved`/`seated` 或 `waiting`/`offered`），並以 `conflictsWithWindow(item.time, time)`（第 382–387 行）計算 `Math.abs(startA - startB) < 90`（`DINING_DURATION_MINUTES = 90`），成立即判定為時間重疊。
-   - **整體時間複雜度**：雜湊表定位該電話對應的 Bucket 為平均 $O(1)$；走訪該電話名下的 $k$ 筆訂位／候補紀錄並計算時間差為 $O(k)$。因此整體時間複雜度為 **$O(1 + k)$**（由於單一電話同時段前後的活躍訂位數 $k$ 通常極小，遠優於掃描系統全部 $N$ 筆訂位的 $O(N)$）。
-3. **待確認訂位的存放位置、桌位鎖定原則與確認時限決策**：
-   - 處於「等待使用者回覆是否為重複訂位」的資料保存在對話草稿狀態中（記憶體 `draft` 物件加上 SQLite `conversations` 表的 `draft_json` 與 `awaiting_confirmation = 1`，見 `src/assistant.mjs` 第 704–723 行 `pendingKind: "duplicate"`），**不會**寫入 `reservations` 表，也**不會**呼叫 `createReservation()` 或鎖定桌位。
-   - **為何不可先佔用桌位**：因為顧客有可能直接回覆「取消」（例如測試 `T11`）或已忘記自己重複預約；若未確認前就先扣桌，會造成幽靈佔位，使其他真正想訂位的顧客無桌可訂甚至被錯推入候補。
-   - **確認時限決策**：本系統對重複訂位確認**不額外設定倒數逾期時限**，理由是該草稿在確認前完全不佔用任何桌位資源，不會影響其他顧客訂位；若使用者後續改輸入其他日期或「取消」，系統會自動覆寫或清除該草稿；真正開始要鎖定桌位的那一刻（使用者回覆「確認」時），仍會即時呼叫 `getTablePlans()` 重新檢查當下剩餘桌位，確保不會超賣。
+#### 雜湊表額外問題（功能 ③、④）
+1. **用電話當 Key 時 Value 存什麼、同一支電話有多筆怎麼辦**：`bookingsByPhone` 和 `waitlistByPhone` 的 Value 放的是一個陣列，裡面裝著這支電話名下的每一筆訂位或候補物件（`appendToPhoneBucket`，第 490–501 行會照 `id` 檢查，同一筆資料只會更新不會重複塞入）。所以同一支電話中午訂一筆、晚上再訂一筆都會各自保留在陣列裡，不會後面蓋掉前面。
+2. **怎麼判斷時間重疊、檢查一支電話的時間複雜度是多少**：在 `findOverlappingForPhone(phone, date, time)`（第 685–704 行）中，先透過雜湊表花平均 `O(1)` 直接找到那支電話對應的陣列，再把這支電話名下的 `k` 筆資料掃過一遍：只要同日期、狀態有效（`reserved`/`seated` 或 `waiting`/`offered`），而且兩筆開始時間相差小於 90 分鐘（`conflictsWithWindow` 第 382–387 行的 `Math.abs(startA - startB) < 90`），就判定為時間重疊。因此整個檢查的複雜度是 `O(1 + k)`，正常同一支電話同一天不會有很多筆（`k` 很小），會比從所有客人裡一筆一筆找的 `O(N)` 快非常多。
+3. **「等待確認」的訂位存在哪裡、為什麼不能先佔用桌位**：等待客人回覆是重複訂位還是要取消的資料，是暫放在該使用者的對話草稿 `draft` 中（記憶體加上 SQLite `conversations` 表的 `draft_json` 與 `awaiting_confirmation = 1`，程式在 `src/assistant.mjs` 第 704–723 行 `pendingKind: "duplicate"`），這時完全還沒寫進 `reservations`，也沒有配桌。因為像 T11 客人很有可能會回覆「取消」，如果還沒確認就先把桌子佔走，會害其他真正要訂位的客人訂不到位置；一定要等到客人回覆「確認」，程式才會即時檢查剩餘桌位並正式成立。
 
 ---
 
 ### 四、加分功能（候補確認時限 10 分鐘）分析
 
-1. **保留期限的儲存位置**：
-   - 當釋出空桌通知候補第 1 位時（`offerFreedTableToWaitlist`，`src/database.mjs` 第 931–979 行），系統計算到期時間 `expiresAtMs = clock.ms + 10 * 60_000`（`WAITLIST_HOLD_MINUTES = 10`），同時寫入三個位置：
-     1. 記憶體候補物件（`waitlistByCode` 內）的 `holdExpiresAtMs`、`holdTableId`、`status: "offered"`。
-     2. SQLite `waitlist` 資料表的 `hold_expires_at`、`hold_table_id`、`status` 欄位（第 904–914 行 `persistWaitlistState`），供重開機還原。
-     3. 保留到期最小堆積 `holdExpiryHeap`（第 239、530–539 行）的節點 `{ waitlistCode, expiresAtMs, expiresLabel, seq }`。
-2. **如何找出「最快到期」的保留紀錄**：
-   - 本系統另外建立一個與功能 ② 結構相同但獨立管理的最小堆積 `holdExpiryHeap`（`src/database.mjs` 第 239 行），依 `expiresAtMs` 由小到大排序。
-   - 與功能 ② `reminderHeap`（用餐前 60 分鐘提醒）相同的機制：每次定時器或模擬時間推進呼叫 `processDueEvents()`（第 1217–1228 行）時，只需以 $O(1)$ 查看 `holdExpiryHeap.peek()` 就能立即取得最快到期的保留紀錄，若 `expiresAtMs <= nowMs` 便以 $O(\log M)$ `pop()` 處理；若該候補者早已提早回覆「確認」或「放棄」，其狀態已不再是 `"offered"`，同樣透過**惰性刪除**直接跳過即可。
-3. **逾時或放棄輪替時的佇列與堆積操作順序**：
-   - 當第 1 位候補被通知保留時，該筆編號已經在 `offerFreedTableToWaitlist` 中從對應 `FifoQueue` 前端 `dequeue()` 取出，狀態轉為 `"offered"`（因此原本第 2 位在 `FifoQueue` 中會自然前移成第 1 位，符合 `T15` 預期）。
-   - 當此保留逾時（`processDueEvents` 偵測 `holdExpiryHeap.peek().expiresAtMs <= nowMs`）或對方回覆「放棄」時，呼叫 `declineWaitlistHold(code, reason)`（`src/database.mjs` 第 1049–1083 行）：
-     1. 記錄原鎖定的桌號 `freedTableId = waiter.holdTableId`。
-     2. 將該候補者狀態更新為 `"expired"`（逾時）或 `"cancelled"`（放棄），清除 `holdTableId` 與 `holdExpiresAtMs`，並透過 `recordNotification` 發送逾時／取消保留通知。
-     3. 立即以釋出的 `freedTableId` 再度呼叫 `offerFreedTableToWaitlist(waiter.date, waiter.time, freedTableId)`（第 931–979 行）：
-        - 若對應 `FifoQueue` 仍有下一位候補：呼叫 `peek()` 與 `dequeue()` 取出下一個隊首、設為 `"offered"` 鎖定該桌並重新設定 10 分鐘期限推入 `holdExpiryHeap`，同時發送保留通知。
-        - 若對應 `FifoQueue` 已經為空（`queue.isEmpty()`）：不再有任何紀錄持有該桌號 `holdTableId`，`availableInventory()` 自動重新將此桌計為可訂空桌（釋出桌位，例如從 `6/6` 變回 `5/6`）。
+1. **保留的到期時間存在哪裡**
+   - 有人取消釋出空桌通知候補第 1 位時（`offerFreedTableToWaitlist`，`src/database.mjs` 第 931–979 行），系統會算出到期時間 `expiresAtMs = clock.ms + 10 * 60_000`（`WAITLIST_HOLD_MINUTES = 10`），並同時記在三個地方：
+     1. 記憶體的候補物件裡（`waitlistByCode` 內）：設定 `holdExpiresAtMs`、`holdTableId` 與 `status: "offered"`。
+     2. SQLite `waitlist` 表（第 904–914 行 `persistWaitlistState`）：存進 `hold_expires_at`、`hold_table_id`、`status` 欄位，讓伺服器重開時不會忘記這張桌還在保留中。
+     3. 保留到期堆積 `holdExpiryHeap`（第 239、530–539 行）：推入 `{ waitlistCode, expiresAtMs, expiresLabel, seq }` 節點。
+2. **怎麼找出「最早到期」的保留（和 ② 的提醒堆積比較）**
+   - 做法跟功能 ② 的 `reminderHeap` 幾乎一樣，系統另外建了一個獨立的最小堆積 `holdExpiryHeap`，專門照保留到期時間 `expiresAtMs` 從小到大排，所以最快超過 10 分鐘的保留就一定在堆頂。
+   - 不論是定時器在跑，還是我測 B2 把模擬時間跳到 `17:41`，`processDueEvents()`（第 1217–1228 行）都只要用 `O(1)` 看 `holdExpiryHeap.peek()`，發現過期再 `pop()`（`O(log M)`）處理。如果這位候補早就在 10 分鐘內回覆「確認」或「放棄」，他的狀態就已經不是 `"offered"` 了，這裡一樣靠**惰性刪除**在堆頂直接跳過，邏輯跟功能 ② 完全一致。
+3. **逾時或放棄換下一位時，佇列做了哪些操作**
+   - 在剛開始通知第 1 位保留桌位的時候，`offerFreedTableToWaitlist` 就已經把他的編號從 `FifoQueue` 透過 `dequeue()` 移出隊伍、改為 `"offered"` 狀態（所以在跑 T15 查詢排在後面的 `P09` 時，才會看到順位已經往前移成第 1 位）。
+   - 如果對方超過 10 分鐘沒確認或回覆「放棄」，就會進到 `declineWaitlistHold`（`src/database.mjs` 第 1049–1083 行）：先把剛剛保留的桌號 `freedTableId` 記下來，將這筆候補改成 `"expired"` 或 `"cancelled"` 並發送通知，然後立刻拿這張空出的桌號再跑一次 `offerFreedTableToWaitlist`：
+     - 如果這條 `FifoQueue` 還有下一位在等，就再 `peek()` 跟 `dequeue()` 取出下一個人，鎖定桌位並重新設定 10 分鐘到期推進 `holdExpiryHeap`。
+     - 如果 `queue.isEmpty()` 已經沒有候補了，代表沒人接手這張桌，這張桌子就會自動變回可訂空桌（就像我在 B2 看到 2 人桌從原本被佔用 `6/6` 自動釋出成 `5/6`）。
 
 ---
 
 ### 五、整體心得與 AI 協作說明
 
-上述一~四的部分，皆為AI所產生的，在這個專案裡，AI負責整體程式碼修改(從上周的Line bot改進為現在完善的訂位功能)，我僅負責測試T01-T19和加分項B1-B2的功能，以及改進T14在取消P03時遇到的問題(實測 T14 輸入 取消P03 時，系統一開始只認 R0003 編號而誤當成新訂位，後來才補上「姓名雜湊索引」支援用姓名取消。)，並反饋給AI請他幫我修改，整體從逐一測試項目到製作報告共花約1小時，途中遇到T14有錯誤、頻繁遇到 Gemini API 503 高負載或逾時，透過多模型備援鏈（3.8-flash → 3.6-flash → 3.5-flash-lite）＋本機規則兜底才沒中斷；也實際碰到 Cloudflare Quick Tunnel 重啟換網址導致 Webhook 失敗／github.io Failed to fetch 的排錯經驗。
+在這個專案裡，AI負責整體程式碼修改(從上周的Line bot改進為現在完善的訂位功能)，我僅負責測試T01-T19和加分項B1-B2的功能，以及改進T14在取消P03時遇到的問題(實測 T14 輸入 取消P03 時，系統一開始只認 R0003 編號而誤當成新訂位，後來才補上「姓名雜湊索引」支援用姓名取消。)，並反饋給AI請他幫我修改，整體從逐一測試項目到製作報告共花約1小時，途中遇到T14有錯誤、頻繁遇到 Gemini API 503 高負載或逾時，透過多模型備援鏈（3.8-flash → 3.6-flash → 3.5-flash-lite）＋本機規則兜底才沒中斷；也實際碰到 Cloudflare Quick Tunnel 重啟換網址導致 Webhook 失敗／github.io Failed to fetch 的排錯經驗。
 在跑T15/B2時，我有觀察到系統候補順位往前移，以及逾時的時候系統自動釋出空位變為5/6，這說明了整體系統非常完美運行，業主在後台也能即時查看實際情況，我覺得很好。
 
 可改進之處:我認為可以用固定網域取代每次重開就會換網址的quick tunnel，如此一來就不用頻繁更新line developer webhook以及github.io的後台網址，或者在未來加入「更改訂位時間」功能等，使得整個系統更加貼近實際使用情況。
